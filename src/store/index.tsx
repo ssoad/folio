@@ -35,6 +35,8 @@ export default store;
 export type stateType = {
   manager: {
     books: BookModel[];
+    // Which of the books are notebooks made in Folio
+    notebookKeys: string[];
     plugins: PluginModel[];
     deletedBooks: BookModel[];
     searchResults: number[];
@@ -79,6 +81,7 @@ export type stateType = {
     isOpenImportDialog: boolean;
     isOpenOPDSDialog: boolean;
     isOpenAutoImportDialog: boolean;
+    isOpenNotebookDialog: boolean;
     isOpenSortShelfDialog: boolean;
     isOpenPopupOptionDialog: boolean;
     popupOptionUpdateIndex: number;

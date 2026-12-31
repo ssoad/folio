@@ -100,6 +100,20 @@ const scenes: Record<string, () => JSX.Element> = {
       <Spark x={184} y={112} s={5} d="ea-d3" />
     </>
   ),
+  // Notebooks: a bound notebook, a stroke just written across it
+  notebook: () => (
+    <>
+      <g className="ea-float" filter="url(#ea-shadow)">
+        <rect x="82" y="36" width="78" height="106" rx="9" fill="var(--surface-raised)" transform="rotate(7 121 89)" />
+        <rect x="74" y="36" width="78" height="106" rx="9" fill="url(#ea-indigo)" />
+        <rect x="74" y="36" width="11" height="106" rx="5" fill="#000" opacity="0.16" />
+        <rect x="136" y="36" width="6" height="106" fill="#ffcf6b" />
+      </g>
+      <path d="M96 92c8-16 16-18 16-4s8 6 12-4" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" className="ea-draw" />
+      <Spark x={60} y={62} d="ea-d1" />
+      <Spark x={186} y={112} s={5} d="ea-d2" />
+    </>
+  ),
   // Bookmarks: a page with a ribbon dropping in
   bookmark: () => (
     <>

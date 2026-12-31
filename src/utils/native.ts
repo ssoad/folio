@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { Filesystem } from "@capacitor/filesystem";
 import toast from "react-hot-toast";
@@ -25,8 +25,13 @@ const handleBackButton = () => {
     setDrawerOpen(false);
     return;
   }
-  const event = new CustomEvent(NATIVE_BACK_EVENT, { cancelable: true });
-  window.dispatchEvent(event);
+  // Sent from the document so it travels through the window: what opened on top
+  // listens there with capture and hears it before the screen behind it
+  const event = new CustomEvent(NATIVE_BACK_EVENT, {
+    bubbles: true,
+    cancelable: true,
+  });
+  document.dispatchEvent(event);
   if (event.defaultPrevented) return;
   if (!window.location.hash.startsWith(LIBRARY_HASH)) {
     window.location.hash = LIBRARY_HASH;
@@ -67,6 +72,14 @@ export const setImmersiveReading = (immersive: boolean) => {
   isImmersive = immersive;
   document.documentElement.classList.toggle("is-immersive", immersive);
   (immersive ? StatusBar.hide() : StatusBar.show()).catch(() => {});
+  // The strip beside the camera cutout too (android/.../ink/FolioInkPlugin)
+  if (Capacitor.getPlatform() === "android") {
+    registerPlugin<{
+      setImmersive(options: { immersive: boolean }): Promise<void>;
+    }>("FolioInk")
+      .setImmersive({ immersive })
+      .catch(() => {});
+  }
 };
 
 // ── Books opened from other apps ─────────────────────────────────────────────

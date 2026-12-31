@@ -9,82 +9,101 @@ import {
 } from "../../../assets/lib/kookit-extra-browser.min";
 import PhoneIcon, { PhoneIconName } from "../phoneIcons";
 import { AnnotateBarProps, AnnotateBarState } from "./interface";
+import ColorRow from "./colorRow";
+import InkOptions from "./inkOptions";
+import { MARKER_COLORS, PEN_COLORS } from "./colors";
 import {
   ANNOTATE_HISTORY_EVENT,
+  ANNOTATE_KEY_EVENT,
   AnnotateTool,
   ERASE_NOTE_EVENT,
   EraseNoteDetail,
   HistoryEntry,
-  EraserKind,
   InsertTool,
-  isInsertTool,
-  InkTool,
   LASSO_EVENT,
-  PenKind,
-  deleteSelection,
-  getEraserKind,
-  getLassoCount,
-  recolorSelection,
-  setEraserKind,
+  STYLUS_SEEN_EVENT,
   TextTool,
   canRedo,
   canUndo,
-  STYLUS_SEEN_EVENT,
-  getDrawWithFinger,
-  hasNativeInk,
-  getInkStyle,
+  deleteSelection,
+  duplicateSelection,
+  handleAnnotateKey,
   isInkTool,
+  isInsertTool,
   isTextTool,
   pushHistory,
+  recolorSelection,
   redo,
   setAnnotateTool,
-  setDrawWithFinger,
+  setEraserStyle,
   setInkStyle,
+  shownInk,
   syncNativeInk,
   undo,
 } from "../../../utils/reader/markMode";
+import {
+  EraserKind,
+  InkTool,
+  SIZE_RANGE,
+  addMixedColor,
+  getEraser,
+  getInkStyle,
+  getMixedColors,
+  getShapeKind,
+  setShapeKind,
+} from "../../../utils/reader/inkTools";
+import type { ShapeKind } from "../../../utils/reader/inkShapes";
+import { isNotebookText } from "../../../utils/file/notebookPaper";
 import { isReadingRawPDF } from "../../../utils/common";
 import DatabaseService from "../../../utils/storage/databaseService";
 
-// Phone annotation toolbar, in the style of notes apps: pen and marker draw
-// on PDF pages, the highlighter and line tools mark text (snapped to whole
-// words), the eraser rubs out both, with undo and redo. The tools act on
-// the page through utils/reader/markMode.
+// Annotation toolbar, in the style of notes apps: the tools on top, and
+// under them the tool in hand's sizes, colours or kinds, with the rest of
+// its settings one tap away. Pens, highlighter and shapes draw on PDF
+// pages; the text highlighter and line tools mark text (snapped to whole
+// words); the eraser rubs out both. The tools act on the page through
+// utils/reader/markMode.
 
-const PEN_COLORS = [
-  "#1f2937",
-  "#2563eb",
-  "#dc2626",
-  "#16a34a",
-  "#ea580c",
-  "#7c3aed",
-  "#db2777",
-  "#ffffff",
-];
-const PEN_KINDS: { value: PenKind; label: string }[] = [
-  { value: "fountain", label: "Fountain pen" },
-  { value: "ball", label: "Ball pen" },
-];
 const INSERT_TOOLS: { value: InsertTool; label: string }[] = [
   { value: "text", label: "Text box" },
   { value: "sticky", label: "Sticky note" },
 ];
 const ERASER_KINDS: { value: EraserKind; label: string }[] = [
-  { value: "stroke", label: "Stroke eraser" },
-  { value: "pixel", label: "Pixel eraser" },
+  { value: "stroke", label: "Whole strokes" },
+  { value: "pixel", label: "Precise" },
 ];
-const MARKER_COLORS = ["#facc15", "#4ade80", "#f472b6", "#60a5fa", "#fb923c"];
-const WIDTHS: Record<InkTool, { label: string; value: number }[]> = {
-  pen: [
-    { label: "Thin", value: 0.0025 },
-    { label: "Medium", value: 0.004 },
-    { label: "Thick", value: 0.007 },
-  ],
-  marker: [
-    { label: "Thin", value: 0.014 },
-    { label: "Medium", value: 0.022 },
-    { label: "Thick", value: 0.034 },
-  ],
+const SIZE_LABELS = ["Thin", "Medium", "Thick"];
+const SHAPES: { value: ShapeKind; icon: PhoneIconName; label: string }[] = [
+  { value: "line", icon: "line", label: "Line" },
+  { value: "arrow", icon: "arrow", label: "Arrow" },
+  { value: "rectangle", icon: "rectangle", label: "Rectangle" },
+  { value: "ellipse", icon: "ellipse", label: "Ellipse" },
+  { value: "triangle", icon: "triangle", label: "Triangle" },
+];
+// How many colours the strip has room for
+const QUICK_COLORS = 5;
+const quickColors = (tool: InkTool) => {
+  const presets = tool === "pen" ? PEN_COLORS : MARKER_COLORS;
+  const current = getInkStyle(tool).color;
+  const colors = Array.from(
+    new Set([...getMixedColors(tool).slice(0, 1), ...presets])
+  ).slice(0, QUICK_COLORS);
+  if (!colors.includes(current)) colors[QUICK_COLORS - 1] = current;
+  return colors;
+};
+// A dot for each size, bigger for wider lines
+const dotSize = (tool: InkTool, width: number) => {
+  const [min, max] = SIZE_RANGE[tool];
+  const part = Math.max(0, Math.min(1, (width - min) / (max - min)));
+  return Math.round(4 + Math.sqrt(part) * 14);
+};
+const HINTS: Partial<Record<AnnotateTool, string>> = {
+  pen: "Draw on the page (hold at the end for a shape)",
+  marker: "Draw on the page (hold at the end for a shape)",
+  shape: "Drag to draw the shape",
+  text: "Tap the page to add a text box",
+  sticky: "Tap the page to add a sticky note",
+  eraser: "Rub over ink or highlights to erase them",
 };
 const LINE_STYLES: { value: TextTool; icon: PhoneIconName; label: string }[] = [
   { value: "underline", icon: "underline", label: "Underline" },
@@ -107,7 +126,7 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
     super(props);
     const { styleType, color } = props.highlight;
     this.state = {
-      tool: "background",
+      tool: this.firstTool(),
       isOptionsOpen: false,
       canUndo: canUndo(),
       canRedo: canRedo(),
@@ -121,7 +140,10 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
     window.addEventListener(ERASE_NOTE_EVENT, this.handleEraseNote);
     window.addEventListener(STYLUS_SEEN_EVENT, this.handleStylusSeen);
     window.addEventListener(LASSO_EVENT, this.handleLasso);
-    this.selectTool("background", true);
+    // Before the reader's own shortcuts
+    window.addEventListener("keydown", handleAnnotateKey, true);
+    window.addEventListener(ANNOTATE_KEY_EVENT, this.handleKey);
+    this.selectTool(this.state.tool, true);
   }
   componentDidUpdate() {
     // The native ink layer lets touches on the bar through to it
@@ -138,11 +160,31 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
     window.removeEventListener(ERASE_NOTE_EVENT, this.handleEraseNote);
     window.removeEventListener(STYLUS_SEEN_EVENT, this.handleStylusSeen);
     window.removeEventListener(LASSO_EVENT, this.handleLasso);
+    window.removeEventListener("keydown", handleAnnotateKey, true);
+    window.removeEventListener(ANNOTATE_KEY_EVENT, this.handleKey);
     setAnnotateTool(null);
   }
+  // Notebooks have no text to mark
+  isNotebook = () => isNotebookText(this.props.currentBook.description);
+  // Ready to write in notebooks and scans, to mark text in other books
+  firstTool = (): AnnotateTool =>
+    this.isPDF() &&
+    (this.isNotebook() ||
+      (this.props.currentBook.description || "").includes("scanned"))
+      ? "pen"
+      : "background";
+  handleKey = (event: Event) =>
+    this.applyHistory(
+      (event as CustomEvent<string>).detail === "redo" ? redo() : undo()
+    );
   isPDF = () => isReadingRawPDF(this.props.currentBook);
+  // Something was drawn or undone: the settings get out of the way
   handleHistory = () =>
-    this.setState({ canUndo: canUndo(), canRedo: canRedo() });
+    this.setState({
+      canUndo: canUndo(),
+      canRedo: canRedo(),
+      isOptionsOpen: false,
+    });
 
   textColor = (styleType: string) => {
     const colors = presetColors(styleType);
@@ -152,9 +194,7 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
   selectTool = (tool: AnnotateTool, isFirst = false) => {
     if (!isFirst && tool === this.state.tool) {
       // A second tap on the tool opens its options, as in notes apps
-      if (tool !== "lasso" || getLassoCount() > 0) {
-        this.setState({ isOptionsOpen: !this.state.isOptionsOpen });
-      }
+      this.toggleOptions();
       return;
     }
     if (isLineTool(tool)) this.lineTool = tool as TextTool;
@@ -163,15 +203,7 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
     if (isTextTool(tool)) this.applyTextStyle(tool, this.textColor(tool));
     const hint = isTextTool(tool)
       ? "Drag over text to mark it"
-      : isInkTool(tool)
-        ? "Draw on the page (hold at the end for a shape)"
-        : tool === "lasso"
-          ? "Draw a loop around ink to select it"
-          : tool === "text"
-            ? "Tap the page to add a text box"
-            : tool === "sticky"
-              ? "Tap the page to add a sticky note"
-              : "Rub over ink or highlights to erase them";
+      : HINTS[tool] || "";
     this.setState({ tool, isOptionsOpen: false, hint });
   };
   applyTextStyle = (styleType: string, color: string) => {
@@ -182,16 +214,14 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
       textColors: { ...this.state.textColors, [styleType]: color },
     });
   };
-  pickColor = (color: string) => {
-    const { tool } = this.state;
-    if (isTextTool(tool)) this.applyTextStyle(tool, color);
-    else if (isInkTool(tool)) setInkStyle(tool, { color });
-    this.forceUpdate();
+  hasOptions = () =>
+    ["pen", "marker", "shape", "eraser"].includes(this.state.tool);
+  toggleOptions = () => {
+    if (this.hasOptions()) {
+      this.setState({ isOptionsOpen: !this.state.isOptionsOpen });
+    }
   };
-  pickWidth = (width: number) => {
-    if (isInkTool(this.state.tool)) setInkStyle(this.state.tool, { width });
-    this.forceUpdate();
-  };
+  refresh = () => this.forceUpdate();
 
   /* highlights: erase, undo, redo */
   onNoteClick = (event: Event) => {
@@ -229,247 +259,237 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
     }
   };
 
-  handleLasso = (event: Event) => {
-    const count = (event as CustomEvent<{ count: number }>).detail.count;
-    // A selection shows its actions straight away
-    this.setState({ lassoCount: count, isOptionsOpen: count > 0 });
-  };
-  renderOptions = () => {
-    const { tool } = this.state;
+  handleLasso = (event: Event) =>
+    this.setState({
+      lassoCount: (event as CustomEvent<{ count: number }>).detail.count,
+    });
+  renderChoices = <T extends string>(
+    items: { value: T; label: string; icon?: PhoneIconName }[],
+    current: T,
+    onPick: (value: T) => void
+  ) => (
+    <div
+      className={items[0].icon ? "annotate-icons" : "annotate-bar-kinds"}
+      role="radiogroup"
+    >
+      {items.map((item) => (
+        <button
+          type="button"
+          key={item.value}
+          role="radio"
+          aria-checked={current === item.value}
+          aria-label={this.props.t(item.label)}
+          title={item.icon ? this.props.t(item.label) : undefined}
+          className={current === item.value ? "is-active" : ""}
+          onClick={() => onPick(item.value)}
+        >
+          {item.icon ? (
+            <PhoneIcon name={item.icon} size={20} />
+          ) : (
+            this.props.t(item.label)
+          )}
+        </button>
+      ))}
+    </div>
+  );
+  renderSizes = (
+    dots: number[],
+    current: number,
+    onPick: (index: number) => void,
+    color?: string
+  ) => (
+    <div
+      className="annotate-sizes"
+      role="radiogroup"
+      aria-label={this.props.t("Thickness")}
+    >
+      {dots.map((dot, index) => (
+        <button
+          type="button"
+          key={index}
+          role="radio"
+          aria-checked={index === current}
+          aria-label={this.props.t(SIZE_LABELS[index])}
+          className={index === current ? "is-active" : ""}
+          onClick={() => onPick(index)}
+        >
+          <span
+            className={color ? "" : "is-hollow"}
+            style={{ width: dot, height: dot, background: color }}
+          />
+        </button>
+      ))}
+    </div>
+  );
+  // The tool in hand's sizes, colours or kinds
+  renderQuick = () => {
+    const { tool, lassoCount } = this.state;
     const t = this.props.t;
-    if (isInsertTool(tool)) {
+    if (isInkTool(tool)) {
+      const style = getInkStyle(tool);
+      const pick = (color: string) => {
+        setInkStyle(tool, { color });
+        this.refresh();
+      };
       return (
-        <div className="annotation-phone-options" role="dialog">
-          <div className="annotate-bar-kinds" role="radiogroup">
-            {INSERT_TOOLS.map((item) => (
-              <button
-                type="button"
-                key={item.value}
-                role="radio"
-                aria-checked={tool === item.value}
-                className={tool === item.value ? "is-active" : ""}
-                onClick={() => this.selectTool(item.value)}
-              >
-                {t(item.label)}
-              </button>
-            ))}
-          </div>
-        </div>
+        <>
+          {this.renderSizes(
+            style.sizes.map((width) => dotSize(tool, width)),
+            style.size,
+            (size) => {
+              setInkStyle(tool, { size });
+              this.refresh();
+            },
+            shownInk(tool, style.color)
+          )}
+          <span className="annotation-phone-divider" />
+          <ColorRow
+            colors={quickColors(tool)}
+            current={style.color}
+            label={t("Colour")}
+            onPick={pick}
+            show={(color) => shownInk(tool, color)}
+            mixLabel={t("Custom colour")}
+            onMix={(color) => {
+              addMixedColor(tool, color);
+              pick(color);
+            }}
+          />
+        </>
       );
     }
+    if (tool === "shape") {
+      return this.renderChoices(SHAPES, getShapeKind(), (kind) => {
+        setShapeKind(kind);
+        this.refresh();
+      });
+    }
     if (tool === "eraser") {
-      const kind = getEraserKind();
+      const { kind, size } = getEraser();
       return (
-        <div className="annotation-phone-options" role="dialog">
-          <div className="annotate-bar-kinds" role="radiogroup">
-            {ERASER_KINDS.map((item) => (
-              <button
-                type="button"
-                key={item.value}
-                role="radio"
-                aria-checked={kind === item.value}
-                className={kind === item.value ? "is-active" : ""}
-                onClick={() => {
-                  setEraserKind(item.value);
-                  this.forceUpdate();
-                }}
-              >
-                {t(item.label)}
-              </button>
-            ))}
-          </div>
-        </div>
+        <>
+          {this.renderSizes([8, 13, 20], size, (next) => {
+            setEraserStyle({ size: next });
+            this.refresh();
+          })}
+          {this.isPDF() && (
+            <>
+              <span className="annotation-phone-divider" />
+              {this.renderChoices(ERASER_KINDS, kind, (next) => {
+                setEraserStyle({ kind: next });
+                this.refresh();
+              })}
+            </>
+          )}
+        </>
       );
     }
     if (tool === "lasso") {
-      if (!this.state.lassoCount) return null;
+      if (!lassoCount) {
+        return (
+          <span className="annotate-quick-text">
+            {t("Draw a loop around ink, or tap it")}
+          </span>
+        );
+      }
       return (
-        <div className="annotation-phone-options" role="dialog">
-          <div className="annotation-phone-colors annotate-bar-wrap">
-            {PEN_COLORS.map((color) => (
-              <button
-                type="button"
-                key={color}
-                style={{ background: color }}
-                aria-label={t("Colour")}
-                onClick={() => recolorSelection(color)}
-              />
-            ))}
-          </div>
+        <>
+          <ColorRow
+            colors={PEN_COLORS.slice(0, QUICK_COLORS)}
+            label={t("Colour")}
+            onPick={recolorSelection}
+            show={(color) => shownInk("pen", color)}
+            mixLabel={t("Custom colour")}
+            onMix={recolorSelection}
+          />
+          <span className="annotation-phone-divider" />
           <button
             type="button"
-            className="annotate-bar-delete"
-            onClick={() => deleteSelection()}
+            className="annotation-phone-tool"
+            aria-label={t("Duplicate")}
+            title={t("Duplicate")}
+            onClick={duplicateSelection}
           >
-            <PhoneIcon name="trash" size={18} />
-            {t("Delete")}
+            <PhoneIcon name="copy" size={20} />
           </button>
-        </div>
+          <button
+            type="button"
+            className="annotation-phone-tool is-danger"
+            aria-label={t("Delete")}
+            title={t("Delete")}
+            onClick={deleteSelection}
+          >
+            <PhoneIcon name="trash" size={20} />
+          </button>
+        </>
       );
     }
-    if (isTextTool(tool)) {
-      const current = this.textColor(tool);
-      return (
-        <div className="annotation-phone-options" role="dialog">
-          {isLineTool(tool) && (
-            <div className="annotation-phone-shapes">
-              {LINE_STYLES.map((style) => (
-                <button
-                  type="button"
-                  key={style.value}
-                  className={tool === style.value ? "is-active" : ""}
-                  aria-label={t(style.label)}
-                  aria-pressed={tool === style.value}
-                  onClick={() => this.selectTool(style.value)}
-                >
-                  <PhoneIcon name={style.icon} />
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="annotation-phone-colors">
-            {presetColors(tool).map((color) => (
-              <button
-                type="button"
-                key={color}
-                className={color === current ? "is-active" : ""}
-                style={{ background: color }}
-                aria-label={t("Colour")}
-                aria-pressed={color === current}
-                onClick={() => this.pickColor(color)}
-              />
-            ))}
-          </div>
-        </div>
+    if (isInsertTool(tool)) {
+      return this.renderChoices(INSERT_TOOLS, tool, (next) =>
+        this.selectTool(next)
       );
     }
-    if (isInkTool(tool)) {
-      const style = getInkStyle(tool);
-      const colors = tool === "pen" ? PEN_COLORS : MARKER_COLORS;
-      return (
-        <div className="annotation-phone-options" role="dialog">
-          {tool === "pen" && (
-            <div className="annotate-bar-kinds" role="radiogroup">
-              {PEN_KINDS.map((kind) => {
-                const isActive = (style.kind || "fountain") === kind.value;
-                return (
-                  <button
-                    type="button"
-                    key={kind.value}
-                    role="radio"
-                    aria-checked={isActive}
-                    className={isActive ? "is-active" : ""}
-                    onClick={() => {
-                      setInkStyle("pen", { kind: kind.value });
-                      this.forceUpdate();
-                    }}
-                  >
-                    {t(kind.label)}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div className="annotation-phone-colors annotate-bar-wrap">
-            {colors.map((color) => (
-              <button
-                type="button"
-                key={color}
-                className={color === style.color ? "is-active" : ""}
-                style={{ background: color }}
-                aria-label={t("Colour")}
-                aria-pressed={color === style.color}
-                onClick={() => this.pickColor(color)}
-              />
-            ))}
-          </div>
-          <div className="annotation-phone-widths" aria-label={t("Thickness")}>
-            {WIDTHS[tool].map((width, index) => (
-              <button
-                type="button"
-                key={width.value}
-                className={width.value === style.width ? "is-active" : ""}
-                aria-label={t(width.label)}
-                aria-pressed={width.value === style.width}
-                onClick={() => this.pickWidth(width.value)}
-              >
-                <span
-                  className="annotate-bar-width"
-                  style={{
-                    height: 2 + index * 3 + (tool === "marker" ? 3 : 0),
-                    background: style.color,
-                  }}
-                />
-              </button>
-            ))}
-          </div>
-          {hasNativeInk() && (
-            <label className="annotate-bar-switch">
-              <span>{t("Draw with finger")}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                checked={getDrawWithFinger()}
-                onChange={(event) => {
-                  setDrawWithFinger(event.target.checked);
-                  this.forceUpdate();
-                }}
-              />
-            </label>
-          )}
-        </div>
-      );
-    }
-    return null;
+    return (
+      <>
+        {isLineTool(tool) && (
+          <>
+            {this.renderChoices(LINE_STYLES, tool as TextTool, (next) =>
+              this.selectTool(next)
+            )}
+            <span className="annotation-phone-divider" />
+          </>
+        )}
+        <ColorRow
+          colors={presetColors(tool)}
+          current={this.textColor(tool)}
+          label={t("Colour")}
+          onPick={(color) => this.applyTextStyle(tool, color)}
+        />
+      </>
+    );
   };
 
   render() {
     const { tool, isOptionsOpen } = this.state;
     const t = this.props.t;
     const isPDF = this.isPDF();
+    const hasText = !(isPDF && this.isNotebook());
     const lineStyle =
       LINE_STYLES.find((style) => style.value === this.lineTool) ||
       LINE_STYLES[0];
-    const tools: { key: AnnotateTool; icon: PhoneIconName; label: string }[] = [
-      ...(isPDF
-        ? [
-            {
-              key: "pen" as AnnotateTool,
-              icon: "pen" as PhoneIconName,
-              label: "Pen",
-            },
-            {
-              key: "marker" as AnnotateTool,
-              icon: "marker" as PhoneIconName,
-              label: "Marker",
-            },
-          ]
-        : []),
-      { key: "background", icon: "highlighter", label: "Highlighter" },
-      { key: this.lineTool, icon: lineStyle.icon, label: lineStyle.label },
-      { key: "eraser", icon: "eraser", label: "Eraser" },
-      ...(isPDF
-        ? [
-            {
-              key: this.insertTool as AnnotateTool,
-              icon: (this.insertTool === "sticky"
-                ? "note"
-                : "text") as PhoneIconName,
-              label: this.insertTool === "sticky" ? "Sticky note" : "Text box",
-            },
-            {
-              key: "lasso" as AnnotateTool,
-              icon: "lasso" as PhoneIconName,
-              label: "Lasso",
-            },
-          ]
-        : []),
-    ];
-    const toolColor = isTextTool(tool)
-      ? this.textColor(tool)
-      : isInkTool(tool)
-        ? getInkStyle(tool).color
-        : "transparent";
+    const tools: { key: AnnotateTool; icon: PhoneIconName; label: string }[] =
+      [];
+    if (isPDF) {
+      tools.push(
+        { key: "pen", icon: "pen", label: "Pen" },
+        { key: "marker", icon: "marker", label: "Marker" }
+      );
+    }
+    if (hasText) {
+      tools.push(
+        { key: "background", icon: "highlighter", label: "Highlighter" },
+        { key: this.lineTool, icon: lineStyle.icon, label: lineStyle.label }
+      );
+    }
+    tools.push({ key: "eraser", icon: "eraser", label: "Eraser" });
+    if (isPDF) {
+      const isSticky = this.insertTool === "sticky";
+      tools.push(
+        { key: "shape", icon: "shape", label: "Shapes" },
+        {
+          key: this.insertTool,
+          icon: isSticky ? "note" : "text",
+          label: isSticky ? "Sticky note" : "Text box",
+        },
+        { key: "lasso", icon: "lasso", label: "Lasso" }
+      );
+    }
+    const swatchOf = (key: AnnotateTool) =>
+      key === "background"
+        ? this.textColor("background")
+        : isInkTool(key)
+          ? shownInk(key, getInkStyle(key).color)
+          : "";
     return (
       <div className="annotation-phone annotate-bar">
         <div className="annotation-phone-bar" role="toolbar">
@@ -485,32 +505,20 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
                 }
                 aria-label={t(item.label)}
                 aria-pressed={isActive}
+                title={t(item.label)}
                 onClick={() => this.selectTool(item.key)}
               >
                 <PhoneIcon name={item.icon} />
-                {item.key === "background" && (
+                {swatchOf(item.key) && (
                   <span
                     className="annotate-bar-swatch"
-                    style={{ background: this.textColor("background") }}
+                    style={{ background: swatchOf(item.key) }}
                   />
                 )}
               </button>
             );
           })}
           <span className="annotation-phone-divider" />
-          <button
-            type="button"
-            className="annotation-phone-color"
-            aria-label={t("Colour")}
-            disabled={
-              tool === "eraser" ||
-              isInsertTool(tool) ||
-              (tool === "lasso" && !this.state.lassoCount)
-            }
-            onClick={() => this.setState({ isOptionsOpen: !isOptionsOpen })}
-          >
-            <span style={{ background: toolColor }}></span>
-          </button>
           <button
             type="button"
             className="annotation-phone-tool"
@@ -538,7 +546,27 @@ class AnnotateBar extends React.Component<AnnotateBarProps, AnnotateBarState> {
             <PhoneIcon name="check" />
           </button>
         </div>
-        {isOptionsOpen && this.renderOptions()}
+        <div className="annotation-phone-bar annotate-quick" key={tool}>
+          {this.renderQuick()}
+          {this.hasOptions() && (
+            <button
+              type="button"
+              className={
+                "annotation-phone-tool annotate-more" +
+                (isOptionsOpen ? " is-active" : "")
+              }
+              aria-label={t("More options")}
+              title={t("More options")}
+              aria-expanded={isOptionsOpen}
+              onClick={this.toggleOptions}
+            >
+              <PhoneIcon name="sliders" size={20} />
+            </button>
+          )}
+        </div>
+        {isOptionsOpen && this.hasOptions() && (
+          <InkOptions tool={tool} t={t} onChange={this.refresh} />
+        )}
         {!isOptionsOpen && this.state.hint && (
           <div className="annotation-phone-hint" key={this.state.hint}>
             {t(this.state.hint)}

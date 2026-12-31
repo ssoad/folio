@@ -1,5 +1,6 @@
 const initState = {
   books: null,
+  notebookKeys: [],
   plugins: null,
   deletedBooks: [],
   searchResults: [],
@@ -36,6 +37,11 @@ export function manager(
       return {
         ...state,
         books: action.payload,
+      };
+    case "HANDLE_NOTEBOOK_KEYS":
+      return {
+        ...state,
+        notebookKeys: action.payload,
       };
     case "HANDLE_PLUGINS":
       return {

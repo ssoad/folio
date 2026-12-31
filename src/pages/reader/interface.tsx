@@ -54,6 +54,9 @@ export interface ReaderState {
   isDisplaySheetOpen: boolean;
   isNearEdge: boolean;
   isMarking: boolean;
+  isPagesOpen: boolean;
+  // Notebooks: how many pages, for the page pill
+  pageCount: number;
   modeBookKey: string;
   totalDuration: number;
   currentDuration: number;

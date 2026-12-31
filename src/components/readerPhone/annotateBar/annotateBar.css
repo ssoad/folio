@@ -32,11 +32,6 @@
   flex-wrap: wrap;
   max-width: 260px;
 }
-.annotate-bar-width {
-  display: block;
-  width: 22px;
-  border-radius: 4px;
-}
 .annotation-phone-hint {
   padding: 5px 12px;
   border-radius: 999px;
@@ -97,7 +92,7 @@
 .annotate-bar-switch input:checked::after {
   transform: translateX(16px);
 }
-/* Pen type: fountain (follows pressure) or ball (even) */
+/* A few choices in words */
 .annotate-bar-kinds {
   display: flex;
   gap: 4px;
@@ -115,9 +110,8 @@
   font-weight: 500;
 }
 .annotate-bar-kinds button.is-active {
-  background: var(--surface-raised);
-  color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  background: var(--accent-soft, var(--surface-raised));
+  color: var(--accent);
 }
 .annotate-bar-delete {
   display: flex;
@@ -135,4 +129,180 @@
 .annotate-bar .annotation-phone-tool,
 .annotate-bar .annotation-phone-color {
   width: min(36px, calc((100vw - 34px) / 11.4));
+}
+.annotate-bar .annotation-phone-tool.is-danger {
+  color: var(--danger, #dc2626);
+}
+
+/* The tool in hand: its sizes, colours or kinds */
+.annotate-bar .annotate-quick {
+  min-height: 40px;
+  padding: 3px 6px;
+  box-sizing: border-box;
+}
+.annotate-bar .annotate-quick .annotation-phone-tool {
+  width: 34px;
+  height: 34px;
+}
+.annotate-bar .annotate-quick .annotation-phone-colors {
+  gap: 7px;
+  padding: 0 5px;
+}
+.annotate-bar .annotate-quick .annotation-phone-colors button,
+.annotate-bar .annotate-quick .annotate-color-wheel {
+  width: 24px;
+  height: 24px;
+}
+.annotate-quick-text {
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--muted, var(--text));
+}
+.annotate-sizes,
+.annotate-icons {
+  display: flex;
+  gap: 2px;
+}
+.annotate-sizes button,
+.annotate-icons button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 34px;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+}
+.annotate-icons button {
+  width: 38px;
+}
+.annotate-sizes button.is-active,
+.annotate-icons button.is-active {
+  background: var(--accent-soft, var(--subtle-bg));
+  color: var(--accent);
+}
+.annotate-sizes span {
+  display: block;
+  box-sizing: border-box;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.annotate-sizes span.is-hollow {
+  border: 1.6px solid currentColor;
+  box-shadow: none;
+}
+.annotate-quick .annotate-bar-kinds button {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+/* Any colour */
+.annotate-color-wheel {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: conic-gradient(
+    #ef4444,
+    #eab308,
+    #22c55e,
+    #06b6d4,
+    #3b82f6,
+    #a855f7,
+    #ef4444
+  );
+  cursor: pointer;
+}
+.annotate-color-wheel::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+}
+.annotate-color-wheel input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.annotate-color-wheel:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The tool's other settings */
+.annotate-bar .annotate-options {
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  gap: 14px;
+}
+.annotate-options .annotate-bar-wrap {
+  max-width: none;
+}
+.annotate-pens {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.annotate-pens button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0 6px;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted, var(--text));
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+.annotate-pens button.is-active {
+  background: var(--accent-soft, var(--subtle-bg));
+  color: var(--accent);
+  font-weight: 500;
+}
+/* Ink is shown on paper, whatever the theme */
+.annotate-sample {
+  display: block;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: #fdfcf9;
+  box-shadow: inset 0 0 0 1px rgba(28, 27, 25, 0.12);
+}
+.annotate-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted, var(--text));
+}
+.annotate-slider input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.annotate-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (min-width: 769px) {
+  .annotate-bar .annotation-phone-bar {
+    padding: 4px 6px;
+  }
+  .annotate-bar .annotation-phone-tool {
+    width: 42px;
+  }
+  .annotate-bar button.annotation-phone-tool:hover:not(:disabled):not(.is-active) {
+    background: var(--hover-bg, var(--subtle-bg));
+  }
 }

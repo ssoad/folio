@@ -98,8 +98,9 @@ const syncPdfInversion = (bookKey: string) => {
     const pageDoc = (frame as HTMLIFrameElement).contentDocument;
     if (pageDoc) {
       syncHighlightColors(pageDoc, isDark);
-      // PDF pages are added as the book scrolls
-      if (isCompact() || isTouchDevice()) bindMarkMode(pageDoc);
+      // PDF pages are added as the book scrolls. The tools work on every
+      // screen: with a mouse or pen too
+      bindMarkMode(pageDoc);
       // Freehand ink drawn on PDF pages
       syncInk(pageDoc, bookKey, isDark);
     }
@@ -109,6 +110,18 @@ const syncPdfInversion = (bookKey: string) => {
         // Only the rendered page is inverted: drawings on top (pen,
         // highlighter) keep their colours instead of turning dark brown
         if (layer.style.filter !== "none") layer.style.filter = "none";
+        // Each page has an edge, so it's clear where one ends (the gaps
+        // between pages aren't paper). The engine scales the page, so the
+        // line is sized to come out a pixel wide.
+        const scaled = /scale\(([\d.]+)\)/.exec(layer.style.transform);
+        const k = scaled ? 1 / (parseFloat(scaled[1]) || 1) : 1;
+        const edge = `0 0 0 ${k.toFixed(2)}px rgba(128, 128, 128, 0.4), 0 ${(
+          2 * k
+        ).toFixed(2)}px ${(7 * k).toFixed(2)}px rgba(0, 0, 0, 0.14)`;
+        if (layer.dataset.folioEdge !== edge) {
+          layer.dataset.folioEdge = edge;
+          layer.style.boxShadow = edge;
+        }
         const page = layer.querySelector<HTMLElement>(":scope > #canvas");
         if (page && page.style.filter !== filter) page.style.filter = filter;
       });

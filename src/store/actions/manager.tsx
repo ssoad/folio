@@ -24,6 +24,9 @@ import {
 export function handleBooks(books: BookModel[]) {
   return { type: "HANDLE_BOOKS", payload: books };
 }
+export function handleNotebookKeys(keys: string[]) {
+  return { type: "HANDLE_NOTEBOOK_KEYS", payload: keys };
+}
 export function handlePlugins(plugins: PluginModel[]) {
   return { type: "HANDLE_PLUGINS", payload: plugins };
 }
@@ -206,6 +209,8 @@ export function handleFetchBooks() {
     let books = bookList.filter(
       (item: { key: string }) => !deletedBookKeys.includes(item.key)
     );
+    // Before the books, so the Notebooks view never shows as empty first
+    dispatch(handleNotebookKeys(await BookUtil.getNotebookKeys()));
     dispatch(handleBooks(books as BookModel[]));
     dispatch(
       handleDeletedBooks(deletedBookKeys.map((key) => ({ key })) as BookModel[])

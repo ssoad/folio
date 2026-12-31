@@ -5,6 +5,7 @@ import { Trans } from "react-i18next";
 import { EmptyPageProps, EmptyPageState } from "./interface";
 import { isTouchDevice, signalAppReady } from "../../utils/platform";
 import EmptyArt from "../../components/emptyArt";
+import NotebookActions from "../../components/notebookActions";
 
 class EmptyPage extends React.Component<EmptyPageProps, EmptyPageState> {
   constructor(props: EmptyPageProps) {
@@ -41,6 +42,7 @@ class EmptyPage extends React.Component<EmptyPageProps, EmptyPageState> {
             <div className="empty-page-info-sub">
               {this.props.t(isTouchDevice() ? item.touch : item.sub)}
             </div>
+            {this.props.mode === "notebook" && <NotebookActions />}
             {this.props.mode === "home" && (
               <button className="empty-page-action" onClick={this.handleAdd}>
                 <svg viewBox="0 0 24 24" aria-hidden="true">

@@ -21,6 +21,7 @@ export interface ManagerProps extends RouteComponentProps<any> {
   isOpenLocalFileDialog: boolean;
   isOpenOPDSDialog: boolean;
   isOpenAutoImportDialog: boolean;
+  isOpenNotebookDialog: boolean;
   importBookFunc: (file: any) => Promise<void>;
   handleFetchBooks: () => void;
   handleFetchPlugins: () => void;
@@ -40,6 +41,7 @@ export interface ManagerProps extends RouteComponentProps<any> {
   handleImportDialog: (isOpenImportDialog: boolean) => void;
   handleOPDSDialog: (isOpen: boolean) => void;
   handleAutoImportDialog: (isOpen: boolean) => void;
+  handleNotebookDialog: (isOpen: boolean) => void;
   handleReadingState: (isReading: boolean) => void;
   handleSetting: (isSettingOpen: boolean) => void;
   handleShelf: (shelfTitle: string) => void;

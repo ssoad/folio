@@ -4,6 +4,7 @@ import { BookCardProps } from "./interface";
 import ActionDialog from "../dialogs/actionDialog";
 import { withRouter } from "react-router-dom";
 import { isCustomCover } from "../../utils/file/pdfCover";
+import { isNotebookText } from "../../utils/file/notebookPaper";
 import EmptyCover from "../emptyCover";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
 import { useBookItem } from "../bookItem/useBookItem";
@@ -63,11 +64,13 @@ const BookCardItem: React.FC<BookCardProps> = (props) => {
   };
 
   const percentage = getPercentage();
+  // Written in rather than read: no reading progress
+  const isNotebook = isNotebookText(props.book.description);
   const actionProps = { left, top };
   return (
     <>
       <div
-        className="book-list-item"
+        className={"book-list-item" + (isNotebook ? " is-notebook" : "")}
         draggable
         onDragStart={handleBookDragStart}
         onContextMenu={(event) => {
@@ -170,7 +173,9 @@ const BookCardItem: React.FC<BookCardProps> = (props) => {
               }}
             ></img>
           )}
-          {parseFloat(percentage) > 0 && parseFloat(percentage) < 1 && (
+          {!isNotebook &&
+            parseFloat(percentage) > 0 &&
+            parseFloat(percentage) < 1 && (
             <span className="book-item-progress">
               <span
                 style={{ width: parseFloat(percentage) * 100 + "%" }}
@@ -211,14 +216,17 @@ const BookCardItem: React.FC<BookCardProps> = (props) => {
         )}
         <div className="reading-progress-icon">
           <div style={{ position: "relative", left: "4px" }}>
-            {percentage && !isNaN(parseFloat(percentage))
+            {isNotebook
+              ? null
+              : percentage && !isNaN(parseFloat(percentage))
               ? percentage === "0"
                 ? "New"
                 : percentage === "1"
                   ? "Done"
                   : (parseFloat(percentage) * 100).toFixed(2)
               : "0"}
-            {percentage &&
+            {!isNotebook &&
+              percentage &&
               !isNaN(parseFloat(percentage)) &&
               percentage !== "0" &&
               percentage !== "1" && <span>%</span>}

@@ -251,3 +251,18 @@
 .reader-zoom-in-icon-container {
   font-size: 23px;
 }
+
+/* Room for the writing toolbar above the first page, and above the others
+   when they're scrolled to */
+.is-annotating-pdf .scrolling-html-viewer-page {
+  padding-top: 78px !important;
+  scroll-padding-top: 78px;
+}
+.is-annotating-pdf.is-compact .scrolling-html-viewer-page {
+  padding-top: 106px !important;
+  scroll-padding-top: 106px;
+}
+/* A notebook's page number is in its page pill */
+.is-reading-notebook .footer-container {
+  display: none !important;
+}

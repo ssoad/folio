@@ -13,6 +13,7 @@ import BookList from "./component";
 const mappropsToProps = (state: stateType) => {
   return {
     books: state.manager.books,
+    notebookKeys: state.manager.notebookKeys,
     mode: state.sidebar.mode,
 
     selectedBooks: state.manager.selectedBooks,

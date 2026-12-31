@@ -14,6 +14,13 @@ export const emptyList = [
     touch: "Tap ⋯ on any book, then Add to favorite",
   },
   {
+    mode: "notebook",
+    main: "Your first notebook",
+    sub: "Pick a cover and paper, or start writing straight away with a quick note",
+    touch:
+      "Pick a cover and paper, or start writing straight away with a quick note",
+  },
+  {
     mode: "bookmark",
     main: "Empty bookmark",
     sub: "Move your mouse on the top edge of the reader",

@@ -5,6 +5,7 @@ const initState = {
   isOpenImportDialog: false,
   isOpenOPDSDialog: false,
   isOpenAutoImportDialog: false,
+  isOpenNotebookDialog: false,
   isOpenSortShelfDialog: false,
   isOpenPopupOptionDialog: false,
   popupOptionUpdateIndex: 0,
@@ -41,6 +42,11 @@ export function backupPage(
       return {
         ...state,
         isOpenAutoImportDialog: action.payload,
+      };
+    case "HANDLE_NOTEBOOK_DIALOG":
+      return {
+        ...state,
+        isOpenNotebookDialog: action.payload,
       };
     case "HANDLE_SORT_SHELF_DIALOG":
       return {

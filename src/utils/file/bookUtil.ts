@@ -1,3 +1,4 @@
+import { NOTEBOOK_SUBJECT, isNotebookText } from "./notebookPaper";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
 import { readsInSameWindow } from "../platform";
 import { isElectron } from "react-device-detect";
@@ -724,6 +725,23 @@ class BookUtil {
         });
       }
     }
+  }
+  // Notebooks made in Folio say so in their description (notebookPaper)
+  static async getNotebookKeys(): Promise<string[]> {
+    if (isElectron) {
+      const rows = await window.electronAPI.invoke("custom-database-command", {
+        query: `SELECT key FROM books WHERE description LIKE ?`,
+        dbName: "books",
+        data: [NOTEBOOK_SUBJECT + "%"],
+        storagePath: getStorageLocation(),
+        executeType: "all",
+      });
+      return (rows || []).map((row: { key: string }) => row.key);
+    }
+    const books: Book[] = (await DatabaseService.getAllRecords("books")) || [];
+    return books
+      .filter((book) => isNotebookText(book.description))
+      .map((book) => book.key);
   }
   static async getBookByMd5(md5: string) {
     if (isElectron) {

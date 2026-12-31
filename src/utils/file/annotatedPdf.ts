@@ -14,6 +14,13 @@ import {
 } from "pdf-lib";
 import type { InkBook, Stroke } from "../reader/inkStore";
 import { STICKY_SIZE } from "../reader/inkConstants";
+import {
+  dashPattern,
+  inkOpacity,
+  inkWidth,
+  pressureWidth,
+  pressuresOf,
+} from "../reader/inkPaint";
 
 const parseColor = (color: string) => {
   const hex = color.match(/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})/i);
@@ -62,8 +69,8 @@ const drawInk = (
   const pts = stroke.points;
   if (pts.length < 2) return;
   const color = parseColor(stroke.color);
-  const opacity = stroke.tool === "marker" ? 0.38 : 1;
-  const base = stroke.width * mapper.width;
+  const opacity = inkOpacity(stroke);
+  const base = inkWidth(stroke) * mapper.width;
   const at = (i: number) => mapper.map(pts[i], pts[i + 1]);
   // drawSvgPath flips y: points are given as (x, -y) from the origin
   const svg = (p: [number, number]) => `${p[0].toFixed(2)} ${(-p[1]).toFixed(2)}`;
@@ -73,28 +80,35 @@ const drawInk = (
     borderColor: color,
     borderOpacity: opacity,
     borderLineCap:
-      stroke.tool === "marker" ? LineCapStyle.Butt : LineCapStyle.Round,
+      stroke.tool === "marker" && !stroke.isRound
+        ? LineCapStyle.Butt
+        : LineCapStyle.Round,
   };
   if (pts.length === 2) {
     const [x, y] = at(0);
     page.drawCircle({ x, y, size: Math.max(0.5, base / 2), color, opacity });
     return;
   }
-  const pressures = stroke.tool === "pen" ? stroke.pressures : undefined;
-  if (pressures && pressures.length * 2 === pts.length) {
+  const pressures = pressuresOf(stroke);
+  if (pressures) {
     // A fountain pen: each piece as wide as the pen was pressed
     for (let i = 2; i < pts.length; i += 2) {
       const p = (pressures[i / 2 - 1] + pressures[i / 2]) / 2;
       page.drawSvgPath(`M ${svg(at(i - 2))} L ${svg(at(i))}`, {
         ...options,
-        borderWidth: Math.max(0.3, base * (0.35 + 0.9 * p)),
+        borderWidth: Math.max(0.3, pressureWidth(base, p)),
       });
     }
     return;
   }
   let d = `M ${svg(at(0))}`;
   for (let i = 2; i < pts.length; i += 2) d += ` L ${svg(at(i))}`;
-  page.drawSvgPath(d, { ...options, borderWidth: Math.max(0.3, base) });
+  const dash = dashPattern(stroke, base);
+  page.drawSvgPath(d, {
+    ...options,
+    borderWidth: Math.max(0.3, base),
+    ...(dash.length ? { borderDashArray: dash } : {}),
+  });
 };
 
 const drawTextBox = async (

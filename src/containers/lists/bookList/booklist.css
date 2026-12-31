@@ -167,3 +167,56 @@
   font-size: 14px;
   color: var(--muted);
 }
+
+/* Notebooks on wide windows: what this is, and how to start one */
+.notebook-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  padding: 6px 28px 14px 15px;
+  box-sizing: border-box;
+}
+.notebook-list-head h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.notebook-list-head p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.notebook-list-head ~ .book-list-item-box {
+  height: calc(100% - 82px);
+}
+.library-hero .notebook-starts {
+  margin-top: 14px;
+}
+/* A notebook on the shelf: bound on the left, rounder on the right */
+.book-list-item.is-notebook .book-item-cover {
+  position: relative;
+}
+.book-list-item.is-notebook .book-item-cover,
+.book-list-item.is-notebook .book-item-image {
+  border-radius: 4px 12px 12px 4px !important;
+}
+.book-list-item.is-notebook .book-item-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.26) 0,
+    rgba(0, 0, 0, 0.08) 5%,
+    rgba(255, 255, 255, 0.2) 6.5%,
+    rgba(0, 0, 0, 0.05) 9%,
+    transparent 14%
+  );
+}

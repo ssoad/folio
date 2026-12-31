@@ -30,6 +30,14 @@ import AnnotationDialog from "../../components/dialogs/annotationDialog";
 import AnnotateBar from "../../components/readerPhone/annotateBar";
 import toast from "react-hot-toast";
 import InkTextSheet from "../../components/readerPhone/inkTextSheet";
+import {
+  pageInView,
+  refreshInk,
+  resetHistory,
+} from "../../utils/reader/markMode";
+import { isNotebookText } from "../../utils/file/notebookPaper";
+import PagePill from "../../components/pagePill";
+import PageManager from "../../components/pageManager";
 import DisplaySheet from "../../components/readerPhone/displaySheet";
 import PhoneIcon from "../../components/readerPhone/phoneIcons";
 import {
@@ -142,6 +150,8 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       isDisplaySheetOpen: false,
       isNearEdge: false,
       isMarking: false,
+      isPagesOpen: false,
+      pageCount: 0,
       modeBookKey: "",
     };
   }
@@ -228,7 +238,11 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       this.props.handleReaderMode(effectiveReaderMode(readerMode));
       this.props.handleReadingBook(book);
       // The book renders once its layout is known (see render)
-      this.setState({ modeBookKey: book.key });
+      // Notebooks open ready to write
+      this.setState({
+        modeBookKey: book.key,
+        isMarking: isReadingRawPDF(book) && isNotebookText(book.description),
+      });
       // Start event-driven reading-time tracking
       this.readingTimeUtil.start(book.key);
       // Initialise UI duration from persisted total
@@ -240,9 +254,32 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     });
   }
 
-  componentDidUpdate() {
+  componentDidUpdate(prevProps: ReaderProps) {
     this.syncImmersive();
+    this.syncLayout();
+    if (prevProps.htmlBook !== this.props.htmlBook) this.countPages();
   }
+  // PDF pages start below the writing toolbar (index.css)
+  syncLayout = () => {
+    const root = document.documentElement.classList;
+    root.toggle(
+      "is-annotating-pdf",
+      this.state.isMarking &&
+        !!this.props.currentBook?.key &&
+        isReadingRawPDF(this.props.currentBook)
+    );
+    root.toggle("is-reading-notebook", this.isNotebook());
+  };
+  countPages = async () => {
+    const rendition = this.props.htmlBook?.rendition;
+    if (!rendition || !this.isNotebook()) return;
+    const progress = await rendition.getProgress();
+    if (progress?.totalPage) this.setState({ pageCount: progress.totalPage });
+  };
+  isNotebook = () =>
+    !!this.props.currentBook?.key &&
+    isReadingRawPDF(this.props.currentBook) &&
+    isNotebookText(this.props.currentBook.description);
   // The status bar shows with the reader's bars and hides with them
   syncImmersive = () => {
     setImmersiveReading(
@@ -255,7 +292,11 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     );
   };
   componentWillUnmount() {
-    document.documentElement.classList.remove("is-fixed-reading");
+    document.documentElement.classList.remove(
+      "is-fixed-reading",
+      "is-annotating-pdf",
+      "is-reading-notebook"
+    );
     setImmersiveReading(false);
     window.removeEventListener(
       READING_PANEL_TOGGLE_EVENT,
@@ -429,11 +470,69 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
   };
   // Drawing on the page: scanned PDFs only. The engine sets up its drawing
   // layer for those alone (text PDFs are marked up with highlights and
-  // notes), so on a text PDF the pen did nothing.
+  // notes), so on a text PDF the pen did nothing. Notebooks are written in
+  // with the annotation tools, whose ink moves with its page.
   canDraw = () =>
     !!this.props.currentBook &&
+    !this.isNotebook() &&
     isReadingRawPDF(this.props.currentBook) &&
     (this.props.currentBook.description || "").includes("scanned");
+  // Shows a page (0-based)
+  goToPage = async (page: number) => {
+    await this.props.htmlBook?.rendition?.goToPage(page + 1);
+    this.handleLocation();
+  };
+  // The book's pages changed: it's drawn again from its file, then shows
+  // this page (0-based)
+  showChangedPages = async (page: number) => {
+    const rendition = this.props.htmlBook?.rendition;
+    resetHistory();
+    refreshInk();
+    await this.props.renderBookFunc();
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const next = this.props.htmlBook?.rendition;
+      if (next && next !== rendition) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        await this.goToPage(page);
+        break;
+      }
+    }
+  };
+  openPages = () => {
+    this.closeToolPopovers();
+    this.setState({
+      isPagesOpen: true,
+      isOpenTopPanel: false,
+      isOpenBottomPanel: false,
+    });
+  };
+  handlePagesClose = (page: number, isChanged: boolean) => {
+    this.setState({ isPagesOpen: false });
+    if (isChanged) this.showChangedPages(page);
+    else if (page !== pageInView()) this.goToPage(page);
+  };
+  // An empty page: after this one in a notebook, at the end of other PDFs
+  isAddingPage = false;
+  handleAddPage = async () => {
+    if (this.isAddingPage || !isReadingRawPDF(this.props.currentBook)) return;
+    this.isAddingPage = true;
+    this.closeToolPopovers();
+    try {
+      const { addPdfPage } = await import("../../utils/file/pdfPages");
+      const page = await addPdfPage(
+        this.props.currentBook,
+        pageInView() || 0
+      );
+      await this.showChangedPages(page);
+      toast.success(this.props.t("Page added"));
+    } catch (error) {
+      console.error(error);
+      toast.error(this.props.t("Couldn't add a page"));
+    } finally {
+      this.isAddingPage = false;
+    }
+  };
   // The PDF with its drawings, text boxes and sticky notes in it
   handleExportAnnotated = async () => {
     this.closeToolPopovers();
@@ -651,6 +750,23 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
           )}
           {this.props.currentBook &&
             isReadingRawPDF(this.props.currentBook) &&
+            !this.isNotebook() && (
+              <div
+                className="next-chapter-single-container"
+                role="button"
+                aria-label={this.props.t("Annotate")}
+                title={this.props.t("Annotate")}
+                onClick={() => this.handleToggleMarking()}
+                style={{ position: "static", transform: "rotate(0deg)" }}
+              >
+                <PhoneIcon
+                  name={this.state.isMarking ? "close" : "annotate"}
+                  size={20}
+                />
+              </div>
+            )}
+          {this.props.currentBook &&
+            isReadingRawPDF(this.props.currentBook) &&
             this.canDraw() && (
               <div
                 className="next-chapter-single-container"
@@ -812,6 +928,36 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
               </div>
             )}
 
+          {isReadingRawPDF(this.props.currentBook) && (
+            <div
+              className="reader-setting-icon-container"
+              role="button"
+              aria-label={this.props.t("Pages")}
+              title={this.props.t("Pages")}
+              onClick={this.openPages}
+            >
+              <span
+                className="reader-setting-icon"
+                style={{ display: "flex", justifyContent: "center" }}
+              >
+                <PhoneIcon name="pages" size={22} />
+              </span>
+            </div>
+          )}
+          {isReadingRawPDF(this.props.currentBook) && (
+            <div
+              className="reader-setting-icon-container"
+              role="button"
+              aria-label={this.props.t("Add page")}
+              title={this.props.t("Add page")}
+              onClick={this.handleAddPage}
+            >
+              <span
+                className="icon-add reader-setting-icon"
+                style={{ fontSize: 22 }}
+              ></span>
+            </div>
+          )}
           {isReadingRawPDF(this.props.currentBook) && (
             <div
               className="reader-setting-icon-container"
@@ -1285,10 +1431,46 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
           </div>
         }
         {this.props.isAnnotationOpen && <AnnotationDialog />}
-        {isCompact() && <InkTextSheet />}
-        {this.state.isMarking && (
+        {(isCompact() || isReadingRawPDF(this.props.currentBook)) && (
+          <InkTextSheet />
+        )}
+        {/* Closed while the pages change: its history is of the old ones */}
+        {this.state.isMarking && !this.state.isPagesOpen && (
           <AnnotateBar
             {...({ onDone: () => this.handleToggleMarking(false) } as any)}
+          />
+        )}
+        {this.isNotebook() && !this.state.isOpenBottomPanel && (
+          <>
+            <PagePill
+              total={this.state.pageCount}
+              t={this.props.t}
+              onGo={this.goToPage}
+              onOpen={this.openPages}
+              onAdd={this.handleAddPage}
+            />
+            {!this.state.isMarking && (
+              <button
+                type="button"
+                className="reader-write-button"
+                aria-label={this.props.t("Write")}
+                title={this.props.t("Write")}
+                onClick={() => {
+                  this.hidePhoneBars();
+                  this.handleToggleMarking(true);
+                }}
+              >
+                <PhoneIcon name="pen" size={24} />
+              </button>
+            )}
+          </>
+        )}
+        {this.state.isPagesOpen && (
+          <PageManager
+            {...({
+              page: pageInView() || 0,
+              onClose: this.handlePagesClose,
+            } as any)}
           />
         )}
       </div>

@@ -2,6 +2,7 @@ import BookModel from "../../../models/Book";
 import { RouteComponentProps } from "react-router";
 export interface BookListProps extends RouteComponentProps<any> {
   books: BookModel[];
+  notebookKeys: string[];
   mode: string;
   shelfTitle: string;
   searchResults: number[];

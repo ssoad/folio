@@ -137,3 +137,22 @@
   background: var(--accent);
   color: #fff;
 }
+
+/* Wide windows: a card in the middle */
+@media (min-width: 769px) {
+  .ink-text-sheet {
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    top: 50%;
+    width: 420px;
+    padding: 18px 20px;
+    border-radius: var(--radius-xl, 20px);
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 12px));
+  }
+  .ink-text-sheet.is-open {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}

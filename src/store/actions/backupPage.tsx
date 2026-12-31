@@ -16,6 +16,9 @@ export function handleOPDSDialog(mode: boolean) {
 export function handleAutoImportDialog(mode: boolean) {
   return { type: "HANDLE_AUTO_IMPORT_DIALOG", payload: mode };
 }
+export function handleNotebookDialog(isOpen: boolean) {
+  return { type: "HANDLE_NOTEBOOK_DIALOG", payload: isOpen };
+}
 export function handleSortShelfDialog(isOpen: boolean) {
   return { type: "HANDLE_SORT_SHELF_DIALOG", payload: isOpen };
 }

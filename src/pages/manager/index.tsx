@@ -14,6 +14,7 @@ import {
   handleImportDialog,
   handleOPDSDialog,
   handleAutoImportDialog,
+  handleNotebookDialog,
   handleFetchNotes,
   handleFetchBookmarks,
   handleEditDialog,
@@ -53,6 +54,7 @@ const mapStateToProps = (state: stateType) => {
     isOpenImportDialog: state.backupPage.isOpenImportDialog,
     isOpenOPDSDialog: state.backupPage.isOpenOPDSDialog,
     isOpenAutoImportDialog: state.backupPage.isOpenAutoImportDialog,
+    isOpenNotebookDialog: state.backupPage.isOpenNotebookDialog,
     isOpenSortShelfDialog: state.backupPage.isOpenSortShelfDialog,
     isOpenLocalFileDialog: state.backupPage.isOpenLocalFileDialog,
   };
@@ -78,6 +80,7 @@ const actionCreator = {
   handleImportDialog,
   handleOPDSDialog,
   handleAutoImportDialog,
+  handleNotebookDialog,
   handleReadingState,
   handleShowPopupNote,
   handleShelf,

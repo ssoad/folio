@@ -5,6 +5,11 @@ export const sideMenu = [
     mode: "home",
   },
   {
+    name: "Notebooks",
+    icon: "note",
+    mode: "notebook",
+  },
+  {
     name: "Favorites",
     icon: "heart",
     mode: "favorite",

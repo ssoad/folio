@@ -1,0 +1,49 @@
+.notebook-starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.notebook-start {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  font: 600 14px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.notebook-start:hover {
+  background: var(--subtle-bg);
+}
+.notebook-start.is-main {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--on-accent);
+}
+.notebook-start.is-main:hover {
+  background: var(--accent-hover);
+}
+.notebook-start:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.notebook-start svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.empty-page-container .notebook-starts {
+  justify-content: center;
+  margin-top: 24px;
+}

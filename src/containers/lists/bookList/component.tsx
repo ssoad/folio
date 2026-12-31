@@ -11,6 +11,7 @@ import ViewMode from "../../../components/viewMode";
 import SelectBook from "../../../components/selectBook";
 import ContinueReading from "../../../components/continueReading";
 import EmptyArt from "../../../components/emptyArt";
+import NotebookActions from "../../../components/notebookActions";
 import { isCompact, signalAppReady } from "../../../utils/platform";
 import { Trans } from "react-i18next";
 import Book from "../../../models/Book";
@@ -134,6 +135,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
     // 当书籍列表更新时，重置显示数量
     if (
       prevProps.books !== this.props.books ||
+      prevProps.notebookKeys !== this.props.notebookKeys ||
       prevProps.searchResults !== this.props.searchResults ||
       prevProps.isSearch !== this.props.isSearch ||
       prevProps.mode !== this.props.mode ||
@@ -300,6 +302,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
   filterBooksByReadingStatus = (books: Book[], status: string): Book[] => {
     if (!status) return books;
+    if (status === "notebook") return this.filterNotebooks(books);
     return books.filter((book) => {
       const record = ConfigService.getObjectConfig(
         book.key,
@@ -317,6 +320,11 @@ class BookList extends React.Component<BookListProps, BookListState> {
       }
       return true;
     });
+  };
+
+  filterNotebooks = (books: Book[]) => {
+    const keys = new Set(this.props.notebookKeys);
+    return books.filter((book) => keys.has(book.key));
   };
 
   renderBookList = (books: Book[], bookMode: string) => {
@@ -381,6 +389,8 @@ class BookList extends React.Component<BookListProps, BookListState> {
         ? "shelf"
         : this.props.mode === "favorite"
           ? "favorite"
+          : this.props.mode === "notebook"
+            ? "notebook"
           : this.state.isHideShelfBook
             ? "hide"
             : "home";
@@ -394,6 +404,8 @@ class BookList extends React.Component<BookListProps, BookListState> {
                 this.props.books,
                 ConfigService.getAllListConfig("favoriteBooks")
               )
+            : bookMode === "notebook"
+              ? this.filterNotebooks(this.props.books)
             : bookMode === "hide"
               ? this.handleFilterShelfBook(this.props.books)
               : this.props.books;
@@ -423,6 +435,11 @@ class BookList extends React.Component<BookListProps, BookListState> {
     <div className="book-list-chips" role="radiogroup">
       {[
         ["", "All"],
+        // Notebooks have their own place in the sidebar; on phones that's
+        // behind the menu, so they're one tap away here too
+        ...(this.props.mode === "home" && this.props.notebookKeys.length
+          ? [["notebook", "Notebooks"]]
+          : []),
         ["reading", "CurrentlyReading"],
         ["unread", "Unread"],
         ["finished", "Finished"],
@@ -444,6 +461,17 @@ class BookList extends React.Component<BookListProps, BookListState> {
     </div>
   );
 
+  countLabel = (count: number) => {
+    const isNotebooks = this.props.mode === "notebook";
+    if (count === 1) {
+      return this.props.t(isNotebooks ? "1 notebook" : "1 book");
+    }
+    return this.props.t(
+      isNotebooks ? "{{count}} notebooks" : "{{count}} books",
+      { count }
+    );
+  };
+
   // Phones: a large title over the books, greeting by the time of day
   renderHero = (count: number) => {
     const hour = new Date().getHours();
@@ -456,19 +484,20 @@ class BookList extends React.Component<BookListProps, BookListState> {
     const title =
       this.props.mode === "favorite"
         ? this.props.t("Favorites")
-        : this.props.mode === "shelf" && this.props.shelfTitle
-          ? this.props.shelfTitle
-          : this.props.t("Library");
+        : this.props.mode === "notebook"
+          ? this.props.t("Notebooks")
+          : this.props.mode === "shelf" && this.props.shelfTitle
+            ? this.props.shelfTitle
+            : this.props.t("Library");
     return (
       <header className="library-hero">
         <span className="library-hero-glow" aria-hidden="true" />
         <p className="library-hero-greeting">{this.props.t(greeting)}</p>
         <h1 className="library-hero-title">{title}</h1>
         <p className="library-hero-meta">
-          {count === 1
-            ? this.props.t("1 book")
-            : this.props.t("{{count}} books", { count })}
+          {this.countLabel(count)}
         </p>
+        {this.props.mode === "notebook" && <NotebookActions />}
       </header>
     );
   };
@@ -570,6 +599,15 @@ class BookList extends React.Component<BookListProps, BookListState> {
                 {this.renderChips()}
                 <ViewMode />
               </div>
+            )}
+            {!isCompact() && bookMode === "notebook" && (
+              <header className="notebook-list-head">
+                <div>
+                  <h1>{this.props.t("Notebooks")}</h1>
+                  <p>{this.countLabel(books.length)}</p>
+                </div>
+                <NotebookActions />
+              </header>
             )}
             <ul
               className={"book-list-item-box view-" + this.props.viewMode}

@@ -1,4 +1,5 @@
-// Annotate mode (phones): the notes-app toolbar's tools on the page.
+// Annotate mode: the notes-app toolbar's tools on the page, drawn with a
+// finger, a pen or the mouse.
 //
 // - Text tools (highlight, underline, strikethrough, wavy) mark text: a drag
 //   selects whole words from where the finger went down to where it is, and
@@ -14,9 +15,31 @@
 
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { isCompact } from "../platform";
 import { recognizeShape } from "./shapeRecognizer";
 import { STICKY_SIZE } from "./inkConstants";
-import { InkBook, Stroke, changePage, loadBookInk } from "./inkStore";
+import {
+  InkBook,
+  Stroke,
+  changePage,
+  loadBookInk,
+  newInkId,
+} from "./inkStore";
+import { inkOpacity, inkWidth, paintInk } from "./inkPaint";
+import { shapePoints } from "./inkShapes";
+import {
+  ERASER_RADII,
+  InkStyle,
+  InkTool,
+  changeInkSize,
+  changeInkStyle,
+  getEraser,
+  getInkStyle,
+  getShapeKind,
+  setEraser,
+  widthOf,
+} from "./inkTools";
+import type { EraserStyle } from "./inkTools";
 
 export const MARK_EVENT = "folio-mark-text";
 export const MARK_MODE_EVENT = "folio-mark-mode";
@@ -29,15 +52,16 @@ export interface MarkEventDetail {
 }
 
 export type TextTool = "background" | "underline" | "strikethrough" | "wavy";
-export type InkTool = "pen" | "marker";
 export type InsertTool = "text" | "sticky";
-export type AnnotateTool = TextTool | InkTool | InsertTool | "eraser" | "lasso";
+export type AnnotateTool =
+  | TextTool
+  | InkTool
+  | InsertTool
+  | "shape"
+  | "eraser"
+  | "lasso";
 export const isInsertTool = (tool: AnnotateTool | null): tool is InsertTool =>
   tool === "text" || tool === "sticky";
-// The stroke eraser removes whole strokes; the pixel eraser only the part
-// it passes over
-export type EraserKind = "stroke" | "pixel";
-
 export const TEXT_TOOLS: TextTool[] = [
   "background",
   "underline",
@@ -48,15 +72,6 @@ export const isTextTool = (tool: AnnotateTool | null): tool is TextTool =>
   !!tool && (TEXT_TOOLS as string[]).includes(tool);
 export const isInkTool = (tool: AnnotateTool | null): tool is InkTool =>
   tool === "pen" || tool === "marker";
-
-export interface InkStyle {
-  color: string;
-  // Fraction of the page width
-  width: number;
-  // Pen: "fountain" follows pen pressure, "ball" is even
-  kind?: PenKind;
-}
-export type PenKind = "fountain" | "ball";
 
 // A stroke that ended with the pen held still becomes the shape it looks
 // like (line, circle, rectangle...). Points are matched in page pixels so
@@ -117,6 +132,9 @@ html.${MARKING_CLASS}.folio-text-tool, html.${MARKING_CLASS}.folio-text-tool bod
   -webkit-user-select: text !important;
   user-select: text !important;
 }
+html.${MARKING_CLASS} * {
+  cursor: inherit !important;
+}
 .folio-ink {
   position: absolute;
   inset: 0;
@@ -128,10 +146,6 @@ html.${MARKING_CLASS}.folio-text-tool, html.${MARKING_CLASS}.folio-text-tool bod
 
 let tool: AnnotateTool | null = null;
 let bookKey = "";
-const inkStyles: Record<InkTool, InkStyle> = {
-  pen: { color: "#1f2937", width: 0.004, kind: "fountain" },
-  marker: { color: "#facc15", width: 0.022 },
-};
 const boundDocs = new WeakSet<Document>();
 const markedDocs = new Set<Document>();
 const undoStack: HistoryEntry[] = [];
@@ -142,11 +156,41 @@ const redoStack: HistoryEntry[] = [];
 export const isMarkMode = () =>
   tool !== null && !(isNativeInkTool() && !drawWithFinger);
 export const getAnnotateTool = () => tool;
-export const getInkStyle = (inkTool: InkTool) => inkStyles[inkTool];
 export const setInkStyle = (inkTool: InkTool, style: Partial<InkStyle>) => {
-  inkStyles[inkTool] = { ...inkStyles[inkTool], ...style };
+  changeInkStyle(inkTool, style);
   syncNativeInk();
 };
+export const setInkWidth = (inkTool: InkTool, width: number) => {
+  changeInkSize(inkTool, width);
+  syncNativeInk();
+};
+export const setEraserStyle = (style: Partial<EraserStyle>) => {
+  setEraser(style);
+  // The pointer shows the eraser's size
+  markedDocs.forEach((doc) => doc.defaultView && applyMarkMode(doc));
+};
+
+// What the mouse or pen shows over the page: the eraser at its size, a dot
+// for pens, a cross for things that are placed or dragged out
+const cursorOf = (current: AnnotateTool | null) => {
+  if (!current) return "";
+  if (current === "eraser") {
+    const r = ERASER_RADII[getEraser().size];
+    const size = r * 2 + 4;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${r + 2}" cy="${r + 2}" r="${r}" fill="white" fill-opacity="0.35" stroke="black" stroke-opacity="0.65"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${r + 2} ${r + 2}, crosshair`;
+  }
+  if (isInkTool(current)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"><circle cx="7" cy="7" r="3" fill="black" fill-opacity="0.55" stroke="white" stroke-width="1.5"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 7 7, crosshair`;
+  }
+  return isTextTool(current) || current === "text" ? "text" : "crosshair";
+};
+
+/** A pen colour as it shows on the page now (dark ink is light on a dark
+ * page) */
+export const shownInk = (inkTool: InkTool, color: string) =>
+  inkTool === "pen" ? visibleInk(color) : color;
 
 const applyMarkMode = (doc: Document) => {
   if (!doc?.documentElement) return;
@@ -162,17 +206,14 @@ const applyMarkMode = (doc: Document) => {
     tool !== null && !isNativeInkTool()
   );
   doc.documentElement.classList.toggle("folio-text-tool", isTextTool(tool));
+  doc.documentElement.style.cursor = cursorOf(tool);
 };
 
 export const setAnnotateTool = (next: AnnotateTool | null, key?: string) => {
   if (next !== "lasso" && lasso) clearLasso();
   tool = next;
   if (key !== undefined) bookKey = key;
-  if (!next) {
-    undoStack.length = 0;
-    redoStack.length = 0;
-    emitHistory();
-  }
+  if (!next) resetHistory();
   markedDocs.forEach((doc) => {
     if (!doc.defaultView) {
       markedDocs.delete(doc);
@@ -193,6 +234,13 @@ const emitHistory = () =>
       detail: { canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 },
     })
   );
+// The pages changed places, or the tools closed: what was recorded no
+// longer fits
+export const resetHistory = () => {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  emitHistory();
+};
 export const canUndo = () => undoStack.length > 0;
 export const canRedo = () => redoStack.length > 0;
 export const pushHistory = (entry: HistoryEntry) => {
@@ -256,14 +304,17 @@ const applyEntry = (
 
 /* ---------- ink storage ---------- */
 
+// Everything is drawn again when inkVersion changes, a page when its own
+// version does
 let inkVersion = 0;
+const pageVersions = new Map<number, number>();
 const loadInk = (): InkBook => loadBookInk(bookKey);
 // Swaps strokes for others in the same place in the drawing order
 const replaceStrokes = (page: number, removeIds: string[], add: Stroke[]) => {
   if (!bookKey) return;
   changePage(bookKey, page, removeIds, add);
-  inkVersion++;
-  redrawAll();
+  pageVersions.set(page, (pageVersions.get(page) || 0) + 1);
+  redrawAll(page);
 };
 const addStroke = (page: number, stroke: Stroke) =>
   replaceStrokes(page, [stroke.id], [stroke]);
@@ -490,87 +541,110 @@ const drawStroke = (
   w: number,
   h: number
 ) => {
-  const pts = stroke.points;
-  if (pts.length < 2) return;
   if (isTextItem(stroke)) {
     ctx.save();
     drawTextItem(ctx, stroke, w, h);
     ctx.restore();
     return;
   }
-  ctx.save();
   const color = stroke.tool === "pen" ? visibleInk(stroke.color) : stroke.color;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = Math.max(1, stroke.width * w);
-  ctx.lineCap = stroke.tool === "marker" ? "butt" : "round";
-  ctx.lineJoin = "round";
-  ctx.globalAlpha = stroke.tool === "marker" ? 0.38 : 1;
-  const pressures = stroke.tool === "pen" ? stroke.pressures : undefined;
-  if (pressures && pressures.length * 2 === pts.length && pts.length > 2) {
-    // Stylus: each segment as wide as the pen was pressed
-    const base = ctx.lineWidth;
-    for (let i = 2; i < pts.length; i += 2) {
-      const p = (pressures[i / 2 - 1] + pressures[i / 2]) / 2;
-      ctx.lineWidth = Math.max(0.6, base * (0.35 + 0.9 * p));
-      ctx.beginPath();
-      ctx.moveTo(pts[i - 2] * w, pts[i - 1] * h);
-      ctx.lineTo(pts[i] * w, pts[i + 1] * h);
-      ctx.stroke();
-    }
-  } else if (pts.length === 2) {
-    ctx.beginPath();
-    ctx.arc(pts[0] * w, pts[1] * h, ctx.lineWidth / 2, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // Smoothed through the midpoints, so fast strokes aren't jagged
-    ctx.beginPath();
-    ctx.moveTo(pts[0] * w, pts[1] * h);
-    for (let i = 2; i < pts.length - 2; i += 2) {
-      const mx = ((pts[i] + pts[i + 2]) / 2) * w;
-      const my = ((pts[i + 1] + pts[i + 3]) / 2) * h;
-      ctx.quadraticCurveTo(pts[i] * w, pts[i + 1] * h, mx, my);
-    }
-    ctx.lineTo(pts[pts.length - 2] * w, pts[pts.length - 1] * h);
-    ctx.stroke();
-  }
-  ctx.restore();
+  paintInk(ctx, stroke, w, h, color);
 };
 
-const drawPage = (doc: Document, extra?: Stroke) => {
+/** Draws a page's ink on a picture of the page (the page finder) */
+export const drawInkPicture = (
+  ctx: CanvasRenderingContext2D,
+  strokes: Stroke[],
+  w: number,
+  h: number
+) => {
+  // Pictures show the paper as it is, whatever the theme
+  const wasDark = isDarkPage;
+  isDarkPage = false;
+  try {
+    strokes.forEach((stroke) => drawStroke(ctx, stroke, w, h));
+  } finally {
+    isDarkPage = wasDark;
+  }
+};
+
+// The size the ink canvas is shown at (the engine scales pages with a
+// transform, so its layout size can be several times larger)
+const shownSize = (canvas: HTMLCanvasElement) => {
+  const rect = canvas.getBoundingClientRect();
+  return { w: Math.round(rect.width), h: Math.round(rect.height) };
+};
+
+const pixelRatio = (doc: Document) =>
+  Math.min(doc.defaultView?.devicePixelRatio || 1, 3);
+
+const drawPage = (doc: Document, isWriting = false) => {
   const overrides =
     lasso && lasso.doc === doc && lasso.preview ? lasso.preview : null;
   const canvas = inkCanvasOf(doc);
   const page = pageIndexOf(doc);
   if (!canvas || page === undefined) return;
-  const ratio = doc.defaultView?.devicePixelRatio || 1;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
+  const ratio = pixelRatio(doc);
+  const { w, h } = shownSize(canvas);
   if (!w || !h) return;
-  if (canvas.width !== Math.round(w * ratio))
-    canvas.width = Math.round(w * ratio);
-  if (canvas.height !== Math.round(h * ratio)) {
-    canvas.height = Math.round(h * ratio);
+  const strokes = loadInk()[page] || [];
+  const hasLasso = !!lasso && lasso.doc === doc;
+  canvas.dataset.version = inkStamp(page, w, h);
+  if (!strokes.length && !isWriting && !hasLasso) {
+    // Nothing to show: no memory held for this page
+    if (canvas.width !== 1) canvas.width = 1;
+    if (canvas.height !== 1) canvas.height = 1;
+    return;
   }
+  // As many pixels as are shown, not as the page's layout size
+  const pw = Math.round(w * ratio);
+  const ph = Math.round(h * ratio);
+  if (canvas.width !== pw) canvas.width = pw;
+  if (canvas.height !== ph) canvas.height = ph;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const strokes = loadInk()[page] || [];
   strokes.forEach((stroke) =>
     drawStroke(ctx, overrides?.get(stroke.id) || stroke, w, h)
   );
-  if (extra) drawStroke(ctx, extra, w, h);
-  if (lasso && lasso.doc === doc) drawLasso(ctx, w, h);
-  canvas.dataset.version = inkStamp(w, h);
+  if (hasLasso) drawLasso(ctx, w, h);
 };
 
-const inkStamp = (w: number, h: number) =>
-  `${inkVersion}:${bookKey}:${isDarkPage}:${w}x${h}`;
+// While a stroke is drawn, only it changes: the page's other ink is kept
+// as a picture under it, so writing stays quick on a full page
+let written: { doc: Document; canvas: HTMLCanvasElement } | null = null;
+const drawWriting = (doc: Document, stroke: Stroke) => {
+  const canvas = inkCanvasOf(doc);
+  if (!canvas) return;
+  if (written?.doc !== doc) {
+    drawPage(doc, true);
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    copy.getContext("2d")?.drawImage(canvas, 0, 0);
+    written = { doc, canvas: copy };
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const ratio = pixelRatio(doc);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(written!.canvas, 0, 0);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawStroke(ctx, stroke, canvas.width / ratio, canvas.height / ratio);
+};
+const endWriting = () => {
+  written = null;
+};
 
-const redrawAll = () =>
+const inkStamp = (page: number, w: number, h: number) =>
+  `${inkVersion}.${pageVersions.get(page) || 0}:${bookKey}:${isDarkPage}:${w}x${h}`;
+
+const redrawAll = (page?: number) =>
   markedDocs.forEach((doc) => {
-    if (doc.defaultView && inkCanvasOf(doc)) drawPage(doc);
+    if (!doc.defaultView || !inkCanvasOf(doc)) return;
+    if (page === undefined || pageIndexOf(doc) === page) drawPage(doc);
   });
 
 // Called for each PDF page as it's rendered (and on a timer): adds the ink
@@ -590,8 +664,12 @@ export const syncInk = (doc: Document, key: string, isDark: boolean) => {
     }
     layer.appendChild(canvas);
   }
+  const size = shownSize(canvas);
+  const page = pageIndexOf(doc);
   if (
-    canvas.dataset.version !== inkStamp(canvas.clientWidth, canvas.clientHeight)
+    page !== undefined &&
+    written?.doc !== doc &&
+    canvas.dataset.version !== inkStamp(page, size.w, size.h)
   ) {
     drawPage(doc);
   }
@@ -658,13 +736,6 @@ const selectBetween = (doc: Document, from: Caret, to: Caret) => {
 
 /* ---------- erasing ---------- */
 
-const ERASER_RADIUS = 14;
-let eraserKind: EraserKind = "stroke";
-export const getEraserKind = () => eraserKind;
-export const setEraserKind = (kind: EraserKind) => {
-  eraserKind = kind;
-};
-
 let pieceCount = 0;
 // The pixel eraser: the stroke without the points within the eraser's
 // reach of (x, y), as one stroke per run of points left. The line is
@@ -700,7 +771,7 @@ const splitStroke = (
       });
     }
   }
-  const reach = radius + (stroke.width * rect.width) / 2;
+  const reach = radius + (inkWidth(stroke) * rect.width) / 2;
   const pieces: Stroke[] = [];
   let run: typeof dense = [];
   const flush = () => {
@@ -785,9 +856,12 @@ const eraseAt = (doc: Document, x: number, y: number, erased: Set<string>) => {
   if (!canvas || page === undefined) return;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
+  const { kind, size, isMarkerOnly } = getEraser();
+  const radius = ERASER_RADII[size];
   const strokes = loadInk()[page] || [];
   for (const stroke of strokes) {
     if (erased.has(stroke.id)) continue;
+    if (isMarkerOnly && stroke.tool !== "marker") continue;
     if (isTextItem(stroke)) {
       // Text boxes and notes go whole, whichever eraser
       const b = itemBox(stroke, rect.width / rect.height);
@@ -806,7 +880,7 @@ const eraseAt = (doc: Document, x: number, y: number, erased: Set<string>) => {
       }
       continue;
     }
-    const reach = ERASER_RADIUS + (stroke.width * rect.width) / 2;
+    const reach = radius + (inkWidth(stroke) * rect.width) / 2;
     const pts = stroke.points;
     for (let i = 0; i < pts.length; i += 2) {
       // Each point, and the line to the next one
@@ -821,9 +895,9 @@ const eraseAt = (doc: Document, x: number, y: number, erased: Set<string>) => {
       );
       if (distance <= reach) {
         erased.add(stroke.id);
-        if (eraserKind === "pixel") {
+        if (kind === "pixel") {
           // Only the part under the eraser goes
-          const pieces = splitStroke(stroke, x, y, ERASER_RADIUS, rect);
+          const pieces = splitStroke(stroke, x, y, radius, rect);
           replaceStrokes(page, [stroke.id], pieces);
           pushHistory({
             kind: "replace",
@@ -886,9 +960,9 @@ const placeTextItem = (doc: Document, x: number, y: number) => {
   const isSticky = tool === "sticky";
   const width = isSticky ? STICKY_SIZE : 0.45;
   const item: Stroke = {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    id: newInkId(),
     tool: isSticky ? "sticky" : "text",
-    color: isSticky ? "#fde68a" : inkStyles.pen.color,
+    color: isSticky ? "#fde68a" : getInkStyle("pen").color,
     width,
     // Kept on the page
     points: [Math.min(g.nx, 1 - width), g.ny],
@@ -926,6 +1000,57 @@ const stickyAt = (doc: Document, x: number, y: number): InkTextEdit | null => {
   };
 };
 
+// A stroke in the current style, starting here
+const newStroke = (inkTool: InkTool, points: number[]): Stroke => {
+  const style = getInkStyle(inkTool);
+  return {
+    id: newInkId(),
+    tool: inkTool,
+    color: style.color,
+    width: widthOf(inkTool),
+    points,
+    ...(inkTool === "pen"
+      ? { kind: style.kind || "fountain", dash: style.dash }
+      : { isRound: style.isRound }),
+  };
+};
+// "Straight lines": from where the highlighter went down to where it is,
+// level when it nearly is
+const straighten = (points: number[], pageWidth: number, pageHeight: number) =>
+  shapePoints(
+    "line",
+    [points[0], points[1]],
+    [points[points.length - 2], points[points.length - 1]],
+    pageWidth,
+    pageHeight
+  );
+
+// Asks the toolbar to undo or redo (Ctrl+Z on the page)
+export const ANNOTATE_KEY_EVENT = "folio-annotate-key";
+export const handleAnnotateKey = (event: KeyboardEvent) => {
+  if (!tool) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.("input, textarea, [contenteditable]")) return;
+  const key = event.key.toLowerCase();
+  let action = "";
+  if ((event.ctrlKey || event.metaKey) && key === "z") {
+    action = event.shiftKey ? "redo" : "undo";
+  } else if ((event.ctrlKey || event.metaKey) && key === "y") {
+    action = "redo";
+  } else if (lasso?.ids.length && (key === "delete" || key === "backspace")) {
+    deleteSelection();
+  } else if (lasso?.ids.length && key === "escape") {
+    clearLasso();
+  } else {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  if (action) {
+    window.dispatchEvent(new CustomEvent(ANNOTATE_KEY_EVENT, { detail: action }));
+  }
+};
+
 export const bindMarkMode = (doc: Document) => {
   if (!doc?.documentElement) return;
   markedDocs.add(doc);
@@ -933,183 +1058,316 @@ export const bindMarkMode = (doc: Document) => {
   if (boundDocs.has(doc)) return;
   boundDocs.add(doc);
 
+  // What the drag under way is doing (a pen's eraser end erases whichever
+  // tool is picked)
+  let active: AnnotateTool | null = null;
   let start: Caret | null = null;
   let startPoint: { x: number; y: number } | null = null;
   let isDragging = false;
   let stroke: Stroke | null = null;
   let erased = new Set<string>();
   let frame = 0;
+  let lastErase: { x: number; y: number } | null = null;
+  // Where the pen last moved, for shapes made by holding it still
+  let lastMove: { x: number; y: number; time: number } | null = null;
+  let speedPressure = 0.4;
 
   const inkPoint = (x: number, y: number) => {
     const rect = inkCanvasOf(doc)?.getBoundingClientRect();
     if (!rect || !rect.width || !rect.height) return null;
     return [(x - rect.left) / rect.width, (y - rect.top) / rect.height];
   };
+  const paintSoon = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (stroke) drawWriting(doc, stroke);
+    });
+  };
+
+  // One path for fingers, pens and the mouse. Pressure is only known for
+  // pens; a fountain pen drawn with anything else thins as it speeds up.
+  const down = (x: number, y: number, isEraserEnd = false, pressure?: number) => {
+    active = isEraserEnd ? "eraser" : tool;
+    start = null;
+    startPoint = { x, y };
+    isDragging = false;
+    stroke = null;
+    erased = new Set();
+    lastMove = { x, y, time: Date.now() };
+    speedPressure = 0.4;
+    if (active === "lasso") {
+      lassoStart(doc, x, y);
+    } else if (isTextTool(active)) {
+      start = caretAt(doc, x, y);
+    } else if (isInkTool(active)) {
+      const point = inkPoint(x, y);
+      if (!point) return;
+      stroke = newStroke(active, point);
+      if (stroke.kind === "fountain") stroke.pressures = [pressure ?? 0.4];
+    } else if (active === "shape") {
+      const point = inkPoint(x, y);
+      if (!point) return;
+      stroke = { ...newStroke("pen", point), kind: "ball" };
+    } else if (active === "eraser") {
+      eraseGroup++;
+      lastErase = { x, y };
+      eraseAt(doc, x, y, erased);
+    }
+  };
+  const move = (x: number, y: number, isRegular = false, pressure?: number) => {
+    if (!active || !startPoint) return;
+    if (
+      !isDragging &&
+      Math.hypot(x - startPoint.x, y - startPoint.y) <
+        // A pen writes small: dots on an i, commas
+        (stroke && active !== "shape" ? 1.5 : MIN_DRAG)
+    ) {
+      return;
+    }
+    isDragging = true;
+    if (isInsertTool(active)) return;
+    if (active === "lasso") {
+      lassoMove(doc, x, y);
+      return;
+    }
+    if (isTextTool(active)) {
+      const here = caretAt(doc, x, y);
+      if (!here) return;
+      // Started between lines or in a margin: the mark starts where the
+      // finger first reaches text
+      if (!start) start = here;
+      selectBetween(doc, start, here);
+      return;
+    }
+    if (active === "eraser") {
+      for (const p of eraserPath(lastErase, x, y)) {
+        eraseAt(doc, p.x, p.y, erased);
+      }
+      lastErase = { x, y };
+      return;
+    }
+    const point = inkPoint(x, y);
+    const rect = inkCanvasOf(doc)?.getBoundingClientRect();
+    if (!stroke || !point || !rect) return;
+    if (active === "shape") {
+      const from = inkPoint(startPoint.x, startPoint.y)!;
+      stroke.points = shapePoints(
+        getShapeKind(),
+        [from[0], from[1]],
+        [point[0], point[1]],
+        rect.width,
+        rect.height,
+        isRegular
+      );
+      paintSoon();
+      return;
+    }
+    if (stroke.tool === "marker" && getInkStyle("marker").isStraight) {
+      stroke.points = straighten(
+        [...stroke.points.slice(0, 2), ...point],
+        rect.width,
+        rect.height
+      );
+      paintSoon();
+      return;
+    }
+    stroke.points.push(point[0], point[1]);
+    const now = Date.now();
+    if (stroke.pressures) {
+      if (pressure === undefined && lastMove) {
+        const speed =
+          Math.hypot(x - lastMove.x, y - lastMove.y) /
+          Math.max(8, now - lastMove.time);
+        const target = 0.85 - 0.5 * Math.min(1, speed / 2.4);
+        speedPressure += (target - speedPressure) * 0.18;
+      }
+      stroke.pressures.push(pressure ?? speedPressure);
+    }
+    if (!lastMove || Math.hypot(x - lastMove.x, y - lastMove.y) > 4) {
+      lastMove = { x, y, time: now };
+    }
+    paintSoon();
+  };
+  const up = () => {
+    const was = active;
+    const wasDragging = isDragging;
+    const done = stroke;
+    const from = startPoint;
+    active = null;
+    start = null;
+    startPoint = null;
+    isDragging = false;
+    stroke = null;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    endWriting();
+    if (!was) return;
+    if (was === "lasso") {
+      lassoEnd(doc);
+      return;
+    }
+    if (isInsertTool(was)) {
+      if (!wasDragging && from) placeTextItem(doc, from.x, from.y);
+      return;
+    }
+    if (done) {
+      const page = pageIndexOf(doc);
+      if (page === undefined) return;
+      // A tap with the shape tool draws nothing
+      if (was === "shape" && !wasDragging) return drawPage(doc);
+      const held =
+        was !== "shape" &&
+        !!lastMove &&
+        Date.now() - lastMove.time > HOLD_MS &&
+        wasDragging;
+      const rect = inkCanvasOf(doc)?.getBoundingClientRect();
+      const finished =
+        held && rect ? applyShape(done, rect.width, rect.height) : done;
+      addStroke(page, finished);
+      pushHistory({ kind: "ink", page, stroke: finished, added: true });
+      return;
+    }
+    if (!isTextTool(was) || !wasDragging) return;
+    const text = doc.getSelection()?.toString().trim();
+    if (!text) return;
+    window.dispatchEvent(
+      new CustomEvent<MarkEventDetail>(MARK_EVENT, {
+        detail: { chapterDocIndex: pageIndexOf(doc) },
+      })
+    );
+  };
+  // Taken over by the system (a palm, a gesture): what was drawn is dropped
+  const cancel = () => {
+    if (!active) return;
+    if (active === "lasso") lassoEnd(doc);
+    active = null;
+    stroke = null;
+    startPoint = null;
+    endWriting();
+    drawPage(doc);
+  };
 
   // A touch with a tool isn't a tap on a highlight (which would open its
   // note sheet) or on the page: the engine's handlers don't see it
-  let lastErase: { x: number; y: number } | null = null;
-  let lastInkMove: { x: number; y: number; time: number } | null = null;
-  let tapPoint: { x: number; y: number } | null = null;
   const swallow = (event: Event) => {
-    if (!tool) {
-      return;
-    }
+    if (!tool) return;
     event.stopPropagation();
-    if (event.type === "click") event.preventDefault();
+    // The mouse draws, so it doesn't select text or drag pictures
+    if (event.type === "click" || event.type === "mousedown") {
+      event.preventDefault();
+    }
   };
   ["click", "mousedown", "mouseup", "pointerdown", "pointerup"].forEach(
     (type) => doc.addEventListener(type, swallow, { capture: true })
   );
+  doc.addEventListener("keydown", handleAnnotateKey, { capture: true });
+  // Reading with a mouse: a click on a sticky note opens it (touch screens
+  // do this from their own tap handler, utils/reader/mouseEvent)
+  doc.addEventListener("click", (event) => {
+    if (tool || isCompact()) return;
+    if (openStickyAt(doc, event.clientX, event.clientY)) event.preventDefault();
+  });
+
+  // Mouse and pen
+  let pointer: number | null = null;
+  const penPressure = (event: PointerEvent) =>
+    event.pointerType === "pen" && event.pressure > 0
+      ? event.pressure
+      : undefined;
+  doc.addEventListener(
+    "pointerdown",
+    (event: PointerEvent) => {
+      if (!tool || event.pointerType === "touch" || pointer !== null) return;
+      // The pen's eraser end, or its side button
+      const isEraserEnd =
+        event.pointerType === "pen" && (event.buttons & (32 | 2)) !== 0;
+      if (event.button !== 0 && !isEraserEnd) return;
+      if (isNativeInkTool()) return;
+      pointer = event.pointerId;
+      try {
+        // Keeps the stroke going when it leaves the page
+        doc.documentElement.setPointerCapture(event.pointerId);
+      } catch {
+        // The pointer is already gone
+      }
+      down(event.clientX, event.clientY, isEraserEnd, penPressure(event));
+    },
+    { capture: true }
+  );
+  doc.addEventListener(
+    "pointermove",
+    (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      event.stopPropagation();
+      // Every position since the last frame, not just the newest
+      const all = event.getCoalescedEvents?.() || [];
+      for (const e of all.length ? all : [event]) {
+        move(e.clientX, e.clientY, event.shiftKey, penPressure(e));
+      }
+    },
+    { capture: true }
+  );
+  doc.addEventListener(
+    "pointerup",
+    (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      pointer = null;
+      up();
+    },
+    { capture: true }
+  );
+  doc.addEventListener(
+    "pointercancel",
+    (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      pointer = null;
+      cancel();
+    },
+    { capture: true }
+  );
+
+  // Fingers
   doc.addEventListener(
     "touchstart",
     (event: TouchEvent) => {
-      start = null;
-      startPoint = null;
-      isDragging = false;
-      stroke = null;
-      erased = new Set();
-      if (!tool || event.touches.length !== 1) return;
-      if (tool === "lasso") {
-        const touch = event.touches[0];
-        startPoint = { x: touch.clientX, y: touch.clientY };
-        lassoStart(doc, touch.clientX, touch.clientY);
-        return;
-      }
-      if (isInsertTool(tool)) {
-        const touch = event.touches[0];
-        startPoint = { x: touch.clientX, y: touch.clientY };
-        tapPoint = { x: touch.clientX, y: touch.clientY };
+      // A pen is already drawing
+      if (pointer !== null) return;
+      if (event.touches.length !== 1) {
+        cancel();
         return;
       }
       // Pen and marker strokes come from the native layer
-      if (isNativeInkTool()) return;
+      if (!tool || isNativeInkTool()) return;
       const touch = event.touches[0];
-      startPoint = { x: touch.clientX, y: touch.clientY };
-      if (isTextTool(tool)) {
-        start = caretAt(doc, touch.clientX, touch.clientY);
-      } else if (isInkTool(tool)) {
-        const point = inkPoint(touch.clientX, touch.clientY);
-        if (point) {
-          const style = inkStyles[tool];
-          stroke = {
-            id:
-              Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-            tool,
-            color: style.color,
-            width: style.width,
-            points: point,
-          };
-        }
-      } else if (tool === "eraser") {
-        eraseGroup++;
-        lastErase = { x: touch.clientX, y: touch.clientY };
-        eraseAt(doc, touch.clientX, touch.clientY, erased);
-      }
+      down(touch.clientX, touch.clientY);
     },
     { passive: true, capture: true }
   );
   doc.addEventListener(
     "touchmove",
     (event: TouchEvent) => {
-      if (!tool || !startPoint) return;
+      if (!tool || (!active && pointer === null)) return;
       // The drag annotates: no scrolling, page turns or native selection
       if (event.cancelable) event.preventDefault();
       event.stopPropagation();
+      if (pointer !== null) return;
       const touch = event.touches[0];
-      if (!touch) return;
-      if (
-        !isDragging &&
-        Math.hypot(touch.clientX - startPoint.x, touch.clientY - startPoint.y) <
-          MIN_DRAG
-      ) {
-        return;
-      }
-      isDragging = true;
-      if (isInsertTool(tool)) return;
-      if (tool === "lasso") {
-        lassoMove(doc, touch.clientX, touch.clientY);
-        return;
-      }
-      if (isTextTool(tool)) {
-        const here = caretAt(doc, touch.clientX, touch.clientY);
-        if (!here) return;
-        // Started between lines or in a margin: the mark starts where the
-        // finger first reaches text
-        if (!start) start = here;
-        selectBetween(doc, start, here);
-      } else if (stroke) {
-        const point = inkPoint(touch.clientX, touch.clientY);
-        if (!point) return;
-        stroke.points.push(point[0], point[1]);
-        if (
-          !lastInkMove ||
-          Math.hypot(
-            touch.clientX - lastInkMove.x,
-            touch.clientY - lastInkMove.y
-          ) > 4
-        ) {
-          lastInkMove = {
-            x: touch.clientX,
-            y: touch.clientY,
-            time: Date.now(),
-          };
-        }
-        if (!frame) {
-          frame = requestAnimationFrame(() => {
-            frame = 0;
-            if (stroke) drawPage(doc, stroke);
-          });
-        }
-      } else if (tool === "eraser") {
-        for (const p of eraserPath(lastErase, touch.clientX, touch.clientY)) {
-          eraseAt(doc, p.x, p.y, erased);
-        }
-        lastErase = { x: touch.clientX, y: touch.clientY };
-      }
+      if (touch) move(touch.clientX, touch.clientY);
     },
     { passive: false, capture: true }
   );
   doc.addEventListener(
     "touchend",
     () => {
-      const wasDragging = isDragging;
-      const done = stroke;
-      start = null;
-      startPoint = null;
-      isDragging = false;
-      stroke = null;
-      if (!tool) return;
-      if (tool === "lasso") {
-        lassoEnd(doc);
-        return;
-      }
-      if (isInsertTool(tool)) {
-        if (!wasDragging && tapPoint)
-          placeTextItem(doc, tapPoint.x, tapPoint.y);
-        tapPoint = null;
-        return;
-      }
-      if (done) {
-        const page = pageIndexOf(doc);
-        if (page === undefined) return;
-        const held = !!lastInkMove && Date.now() - lastInkMove.time > HOLD_MS;
-        lastInkMove = null;
-        const rect = inkCanvasOf(doc)?.getBoundingClientRect();
-        const finished =
-          held && rect ? applyShape(done, rect.width, rect.height) : done;
-        addStroke(page, finished);
-        pushHistory({ kind: "ink", page, stroke: finished, added: true });
-        return;
-      }
-      if (!isTextTool(tool) || !wasDragging) return;
-      const text = doc.getSelection()?.toString().trim();
-      if (!text) return;
-      window.dispatchEvent(
-        new CustomEvent<MarkEventDetail>(MARK_EVENT, {
-          detail: { chapterDocIndex: pageIndexOf(doc) },
-        })
-      );
+      if (pointer === null) up();
+    },
+    { passive: true, capture: true }
+  );
+  doc.addEventListener(
+    "touchcancel",
+    () => {
+      if (pointer === null) cancel();
     },
     { passive: true, capture: true }
   );
@@ -1153,7 +1411,6 @@ export const clearLasso = () => {
   if (doc?.defaultView) drawPage(doc);
   emitLasso();
 };
-export const getLassoCount = () => lasso?.ids.length || 0;
 
 const selectedStrokes = () => {
   if (!lasso) return [];
@@ -1372,8 +1629,13 @@ const lassoEnd = (doc: Document) => {
   // Select strokes with most of their points inside the loop
   const path = lasso.path;
   const strokes = loadInk()[lasso.page] || [];
-  const ids =
-    path.length >= 6
+  const isTap = path.every(
+    (v, i) => Math.abs(v - path[i % 2]) < 0.012
+  );
+  const tapped = isTap ? strokeAt(doc, strokes, path[0], path[1]) : null;
+  const ids = tapped
+    ? [tapped.id]
+    : path.length >= 6
       ? strokes
           .filter((s) => {
             let inside = 0;
@@ -1393,6 +1655,37 @@ const lassoEnd = (doc: Document) => {
   lasso.box = boxOf(strokes.filter((s) => ids.includes(s.id)));
   drawPage(doc);
   emitLasso();
+};
+
+// The topmost item at a point of the page
+const strokeAt = (doc: Document, strokes: Stroke[], nx: number, ny: number) => {
+  const rect = inkCanvasOf(doc)?.getBoundingClientRect();
+  if (!rect) return null;
+  for (let s = strokes.length - 1; s >= 0; s--) {
+    const stroke = strokes[s];
+    if (isTextItem(stroke)) {
+      const b = itemBox(stroke, rect.width / rect.height);
+      if (nx >= b.x && nx <= b.x + b.w && ny >= b.y && ny <= b.y + b.h) {
+        return stroke;
+      }
+      continue;
+    }
+    const pts = stroke.points;
+    const reach = 10 + (inkWidth(stroke) * rect.width) / 2;
+    for (let i = 0; i < pts.length; i += 2) {
+      const j = Math.min(i + 2, pts.length - 2);
+      const distance = segmentDistance(
+        nx * rect.width,
+        ny * rect.height,
+        pts[i] * rect.width,
+        pts[i + 1] * rect.height,
+        pts[j] * rect.width,
+        pts[j + 1] * rect.height
+      );
+      if (distance <= reach) return stroke;
+    }
+  }
+  return null;
 };
 
 const changeSelection = (change: (strokes: Stroke[]) => Stroke[]) => {
@@ -1415,6 +1708,21 @@ const changeSelection = (change: (strokes: Stroke[]) => Stroke[]) => {
 };
 export const recolorSelection = (color: string) =>
   changeSelection((strokes) => strokes.map((s) => ({ ...s, color })));
+/** Copies what's selected, a little down and right, and selects the copy */
+export const duplicateSelection = () => {
+  if (!lasso) return;
+  const copies = transformed(selectedStrokes(), (x, y) => [
+    Math.min(1, x + 0.03),
+    Math.min(1, y + 0.02),
+  ]).map((s) => ({ ...s, id: newInkId() }));
+  if (!copies.length) return;
+  const { page, doc } = lasso;
+  replaceStrokes(page, [], copies);
+  pushHistory({ kind: "replace", page, before: [], after: copies, added: true });
+  lasso.ids = copies.map((s) => s.id);
+  lasso.box = boxOf(copies);
+  drawPage(doc);
+};
 export const deleteSelection = () => {
   changeSelection(() => []);
   clearLasso();
@@ -1518,6 +1826,25 @@ const pageFrames = () => {
     .filter((f): f is NonNullable<typeof f> => !!f && f.width > 0);
 };
 
+/** The PDF page in the middle of the window (0-based) */
+export const pageInView = () =>
+  pageAt(window.innerWidth / 2, window.innerHeight / 2)?.page;
+
+/** Removes all the ink on the page in view (one undo step) */
+export const clearPageInk = () => {
+  const page = pageInView();
+  if (page === undefined) return;
+  const before = loadInk()[page] || [];
+  if (!before.length) return;
+  clearLasso();
+  replaceStrokes(
+    page,
+    before.map((s) => s.id),
+    []
+  );
+  pushHistory({ kind: "replace", page, before, after: [], added: true });
+};
+
 const pageAt = (x: number, y: number) => {
   const frames = pageFrames();
   return (
@@ -1558,13 +1885,18 @@ export const syncNativeInk = () => {
     }
     return;
   }
-  const style = inkStyles[tool];
+  const style = getInkStyle(tool);
   const page = pageFrames()[0];
   const color = toHex(tool === "pen" ? visibleInk(style.color) : style.color);
-  // The marker is see-through, as on the page
-  const argb = tool === "marker" ? "#61" + color.slice(1) : color;
+  // As see-through as on the page
+  const opacity = inkOpacity(newStroke(tool, []));
+  const alpha = Math.round(opacity * 255)
+    .toString(16)
+    .padStart(2, "0");
+  const argb = opacity < 1 ? "#" + alpha + color.slice(1) : color;
+  // Touches on the toolbar and the page pill go to them, not to the ink
   const passThrough = Array.from(
-    document.querySelectorAll<HTMLElement>(".annotate-bar > *")
+    document.querySelectorAll<HTMLElement>(".annotate-bar > *, .page-pill")
   ).map((el) => {
     const r = el.getBoundingClientRect();
     return {
@@ -1576,10 +1908,16 @@ export const syncNativeInk = () => {
   });
   const config = {
     active: true,
-    // The ball pen is the pen with an even line
-    tool: tool === "pen" && style.kind === "ball" ? "ball" : tool,
+    // Only the fountain pen's line follows pressure
+    tool:
+      tool === "pen" && (style.kind !== "fountain" || style.dash)
+        ? "ball"
+        : tool,
     color: argb,
-    size: Math.max(1, style.width * (page?.width || window.innerWidth)),
+    size: Math.max(
+      1,
+      inkWidth(newStroke(tool, [])) * (page?.width || window.innerWidth)
+    ),
     drawWithFinger,
     passThrough,
   };
@@ -1599,40 +1937,79 @@ const bindNativeInk = () => {
     const ids = [data.id];
     const release = () => FolioInk.release({ ids });
     if (!isInkTool(tool) || data.points.length < 2) return release();
-    const frame = pageAt(data.points[0], data.points[1]);
-    if (!frame) return release();
-    const points: number[] = [];
-    for (let i = 0; i < data.points.length; i += 2) {
-      points.push(
-        (data.points[i] - frame.left) / frame.width,
-        (data.points[i + 1] - frame.top) / frame.height
-      );
-    }
-    const style = inkStyles[tool];
-    let stroke: Stroke = {
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      tool,
-      color: style.color,
-      width: style.width,
-      points,
-      // Only a real pen's pressure shapes the line (fountain pen)
-      pressures:
-        data.toolType === "stylus" && tool === "pen" && style.kind !== "ball"
-          ? data.pressures
-          : undefined,
+    const inkTool = tool;
+    const style = getInkStyle(inkTool);
+    const frames = pageFrames();
+    // The page under a point: the one it's on, or (in the side margins)
+    // the one level with it. The gaps between pages belong to none.
+    const frameAt = (x: number, y: number) =>
+      frames.find(
+        (f) =>
+          x >= f.left &&
+          x <= f.left + f.width &&
+          y >= f.top &&
+          y <= f.top + f.height
+      ) || frames.find((f) => y >= f.top && y <= f.top + f.height);
+    // A stroke that crosses pages is kept as one piece per page (each page
+    // has its own ink), so none of it is lost at a page's edge
+    type Piece = {
+      frame: (typeof frames)[number];
+      points: number[];
+      pressures: number[];
     };
-    // Drawn mostly off the pages (the gap below the last one): not kept
-    let inside = 0;
-    for (let i = 0; i < points.length; i += 2) {
-      const x = points[i];
-      const y = points[i + 1];
-      if (x >= 0 && x <= 1 && y >= 0 && y <= 1) inside++;
+    const pieces: Piece[] = [];
+    let piece: Piece | null = null;
+    for (let i = 0; i < data.points.length; i += 2) {
+      const x = data.points[i];
+      const y = data.points[i + 1];
+      const frame = frameAt(x, y);
+      if (!frame) {
+        piece = null;
+        continue;
+      }
+      if (!piece || piece.frame.page !== frame.page) {
+        piece = { frame, points: [], pressures: [] };
+        pieces.push(piece);
+      }
+      piece.points.push(
+        (x - frame.left) / frame.width,
+        (y - frame.top) / frame.height
+      );
+      piece.pressures.push(data.pressures[i / 2] ?? 1);
     }
-    if (inside < points.length / 4) return release();
-    if (data.held) stroke = applyShape(stroke, frame.width, frame.height);
-    addStroke(frame.page, stroke);
-    pushHistory({ kind: "ink", page: frame.page, stroke, added: true });
-    // The page has painted it: the native copy can go
+    const kept = pieces.filter(
+      (p) => p.points.length >= 4 || data.points.length <= 4
+    );
+    if (!kept.length) return release();
+    const group = ++eraseGroup;
+    kept.forEach((p) => {
+      let stroke: Stroke = {
+        ...newStroke(inkTool, p.points),
+        // Only a real pen's pressure shapes the line (fountain pen)
+        pressures:
+          data.toolType === "stylus" &&
+          inkTool === "pen" &&
+          style.kind === "fountain"
+            ? p.pressures
+            : undefined,
+      };
+      if (inkTool === "marker" && style.isStraight) {
+        stroke.points = straighten(p.points, p.frame.width, p.frame.height);
+      }
+      // A shape only when the whole stroke is on one page
+      if (data.held && kept.length === 1) {
+        stroke = applyShape(stroke, p.frame.width, p.frame.height);
+      }
+      addStroke(p.frame.page, stroke);
+      pushHistory({
+        kind: "ink",
+        page: p.frame.page,
+        stroke,
+        added: true,
+        group: kept.length > 1 ? group : undefined,
+      });
+    });
+    // The pages have painted it: the native copy can go
     requestAnimationFrame(() => requestAnimationFrame(release));
   });
   FolioInk.addListener("erase", (data) => {

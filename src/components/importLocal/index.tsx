@@ -5,6 +5,7 @@ import {
   handleImportDialog,
   handleOPDSDialog,
   handleAutoImportDialog,
+  handleNotebookDialog,
   handleImportBookFunc,
 } from "../../store/actions";
 import { handleReadingBook } from "../../store/actions";
@@ -31,6 +32,7 @@ const actionCreator = {
   handleImportDialog,
   handleOPDSDialog,
   handleAutoImportDialog,
+  handleNotebookDialog,
   handleImportBookFunc,
 };
 export default connect(

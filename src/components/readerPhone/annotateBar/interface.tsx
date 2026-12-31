@@ -27,3 +27,10 @@ export interface AnnotateBarState {
   // Ink strokes selected with the lasso
   lassoCount: number;
 }
+
+export interface InkOptionsProps {
+  tool: AnnotateTool;
+  t: (key: string) => string;
+  // A setting changed: the toolbar shows it too
+  onChange: () => void;
+}

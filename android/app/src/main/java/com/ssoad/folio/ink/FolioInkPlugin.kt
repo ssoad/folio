@@ -2,6 +2,7 @@ package com.ssoad.folio.ink
 
 import android.graphics.RectF
 import android.view.ViewGroup
+import androidx.core.view.WindowCompat
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
 import com.getcapacitor.JSArray
@@ -57,6 +58,22 @@ class FolioInkPlugin : Plugin(), InkOverlay.Listener {
             }
             call.getBoolean("drawWithFinger")?.let { view.drawWithFinger = it }
             call.getArray("passThrough")?.let { view.passThrough = parseRects(it) }
+            call.resolve()
+        }
+    }
+
+    // Full-screen reading: with the status bar hidden, the window still
+    // kept its content below the camera cutout, which left an empty strip
+    // above the page. While reading is immersive the window stops fitting
+    // its content inside the system insets, so the page has the whole
+    // display; it fits again when the bars come back.
+    @PluginMethod
+    fun setImmersive(call: PluginCall) {
+        val immersive = call.getBoolean("immersive", false) ?: false
+        activity.runOnUiThread {
+            val window = activity.window
+            WindowCompat.setDecorFitsSystemWindows(window, !immersive)
+            window.decorView.requestApplyInsets()
             call.resolve()
         }
     }
